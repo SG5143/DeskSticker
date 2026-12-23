@@ -14,8 +14,20 @@ final class Sticker: NSImageView {
     private var pixelLimit = 0
     private var currentIndex = 0
     private var generation = 0
+    var meter: FrameMeter?
+    private(set) var isAnimated = false
     private(set) var pauseReason: String? = "가려짐"
     private var playbackActive: Bool { pauseReason == nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // GIF는 화면에 그려질 때마다 프레임 수를 측정
+        if frames == nil, let meter,
+           let bitmap = image?.representations.first as? NSBitmapImageRep,
+           let index = bitmap.value(forProperty: .currentFrame) as? Int {
+            meter.recordGIF(index)
+        }
+    }
 
     override var mouseDownCanMoveWindow: Bool { false }
     var start = CGPoint.zero
@@ -153,9 +165,13 @@ final class Sticker: NSImageView {
             else { return false }
             originalSize = NSSize(width: w, height: h)
             frames = WebPFrames(source)
+            isAnimated = CGImageSourceGetCount(source) > 1
             return true
         }
         guard let image = NSImage(data: data), image.isValid else { return false }
+        isAnimated = image.representations.contains {
+            (($0 as? NSBitmapImageRep)?.value(forProperty: .frameCount) as? Int ?? 1) > 1
+        }
         originalSize = image.size
         self.image = image
         return true
@@ -225,6 +241,7 @@ final class Sticker: NSImageView {
         let displayImage = NSImage(size: bounds.size)
         displayImage.addRepresentation(representation)
         image = displayImage
+        meter?.record()
         if frames.count > 1 && playbackActive {
             prepare((index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
         }
@@ -232,6 +249,7 @@ final class Sticker: NSImageView {
 
     func stop() {
         pauseReason = "종료"
+        meter = nil
         animates = false
         generation += 1
         timer?.invalidate()
