@@ -4,6 +4,7 @@ final class StickerManager: NSObject {
     let windows = StickerWindows()
     let store: StickerStore
     private let router = MouseEventRouter()
+    var needsRightClickAccess: Bool { router.needsPermission }
     var onMenuChange: (() -> Void)?
     private var ready = false
 
@@ -11,24 +12,30 @@ final class StickerManager: NSObject {
         self.store = store
         super.init()
         windows.owner = self
+        router.onRoutingChange = { [weak self] in self?.onMenuChange?() }
     }
+
     func start() throws {
         apply(try store.loadInitialLayout(defaultOrigin: windows.nextOrigin()))
     }
+
     private func apply(_ layout: Layout) {
         ready = false
         windows.replace(with: layout)
         ready = true
         refresh()
     }
+
     private func refresh() {
         router.update(windows.entries.compactMap { $0.panel })
         onMenuChange?()
     }
+
     func changed() {
         save()
         refresh()
     }
+
     func save() {
         guard ready else { return }
         do {
@@ -37,14 +44,17 @@ final class StickerManager: NSObject {
             if !hadPrevious && store.hasPrevious { onMenuChange?() }
         } catch { report(error) }
     }
+
     func remove(_ sticker: Sticker) {
         windows.remove(sticker)
         changed()
     }
+
     @objc func toggleLevel() {
         windows.floating.toggle()
         changed()
     }
+
     @objc func openFile() {
         for url in ImagePicker.choose(multiple: true) {
             do {
@@ -56,6 +66,7 @@ final class StickerManager: NSObject {
         }
         changed()
     }
+
     @objc func reconnect(_ sender: NSMenuItem) {
         guard let entry = sender.representedObject as? StickerEntry,
             entry.panel == nil, let url = ImagePicker.choose(multiple: false).first
@@ -67,6 +78,7 @@ final class StickerManager: NSObject {
             changed()
         } catch { report(error) }
     }
+
     func report(_ error: Error) {
         let alert = NSAlert(error: error)
         alert.messageText = "스티커 파일이나 설정을 처리할 수 없어요."
@@ -74,6 +86,7 @@ final class StickerManager: NSObject {
         alert.addButton(withTitle: "보관 폴더 열기")
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(store.root) }
     }
+
     @objc func restorePrevious() {
         do {
             let layout = try store.read(store.previous)
@@ -88,4 +101,5 @@ final class StickerManager: NSObject {
             apply(layout)
         } catch { report(error) }
     }
+
 }

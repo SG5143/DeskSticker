@@ -22,12 +22,16 @@ final class StatusMenu: NSObject {
 
         manager.onMenuChange = { [weak self] in self?.refresh() }
     }
+
     private func refresh() {
         let menu = NSMenu()
         menu.action("스티커 추가하기", manager, #selector(StickerManager.openFile))
         menu.action(
             "다른 창 위에 표시", manager, #selector(StickerManager.toggleLevel), checked: manager.windows.floating)
         menu.action("로그인 시 자동 실행", login, #selector(LoginManager.toggleLogin))
+        if manager.needsRightClickAccess {
+            menu.action("고정 스티커 우클릭 허용하기", self, #selector(openAccessibility))
+        }
         if manager.store.hasPrevious {
             menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
         }
@@ -46,5 +50,22 @@ final class StatusMenu: NSObject {
         menu.action("종료", self, #selector(quit))
         status.menu = menu
     }
+
+    @objc private func openAccessibility() {
+        let alert = NSAlert()
+        alert.messageText = "고정된 스티커에서 우클릭 메뉴를 사용하려면 손쉬운 사용 권한이 필요합니다."
+        alert.informativeText = "시스템 설정에서 DeskSticker를 허용해 주세요. 권한이 없을 경우 스티커 고정 시 우클릭 이벤트를 사용할수 없어요."
+        alert.addButton(withTitle: "시스템 설정 열기")
+        alert.addButton(withTitle: "취소")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if !AXIsProcessTrusted() {
+            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc func quit() { NSApp.terminate(nil) }
+
 }
