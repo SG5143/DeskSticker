@@ -13,3 +13,6 @@
 *.xcresult/
 xcuserdata/
 *.xcuserstate
+
+# 비공개 문서
+/docs/private/
