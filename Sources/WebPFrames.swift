@@ -18,37 +18,43 @@ final class WebPFrames {
     }
     private let source: CGImageSource
     private let id = UUID().uuidString
+    private var cachedLimit = 0
     let count: Int
     init(_ source: CGImageSource) {
         self.source = source
         count = CGImageSourceGetCount(source)
     }
-    deinit {
+    deinit { clearCache() }
+
+    private func clearCache() {
         for index in 0..<count {
             Self.cache.removeObject(forKey: "\(id)-\(index)" as NSString)
         }
     }
 
-    func request(_ index: Int, completion: @escaping (Frame) -> Void) {
+    func request(_ index: Int, maxPixel: Int, completion: @escaping (Frame) -> Void) {
         Self.queue.async { [weak self] in
             guard let self else { return }
             autoreleasepool {
+                if self.cachedLimit != maxPixel {
+                    if self.cachedLimit != 0 { self.clearCache() }
+                    self.cachedLimit = maxPixel
+                }
                 let key = "\(self.id)-\(index)" as NSString
                 if let entry = Self.cache.object(forKey: key) {
                     DispatchQueue.main.async { completion(entry.frame) }
                     return
                 }
-                let options = [kCGImageSourceShouldCache: false] as CFDictionary
-                guard let raw = CGImageSourceCreateImageAtIndex(self.source, index, options),
-                    let context = CGContext(
-                        data: nil, width: raw.width, height: raw.height,
-                        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                            | CGBitmapInfo.byteOrder32Little.rawValue)
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceShouldCache: false,
+                ]
+                guard
+                    let pixels = CGImageSourceCreateThumbnailAtIndex(
+                        self.source, index, options as CFDictionary)
                 else { return }
-                // Force lazy decoding off the UI thread, including alpha compositing.
-                context.draw(raw, in: CGRect(x: 0, y: 0, width: raw.width, height: raw.height))
-                guard let pixels = context.makeImage() else { return }
                 let props = CGImageSourceCopyPropertiesAtIndex(self.source, index, nil) as? [CFString: Any]
                 let info = props?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
                 let delay =
@@ -63,4 +69,5 @@ final class WebPFrames {
             }
         }
     }
+
 }

@@ -14,6 +14,7 @@ final class StickerEntry {
         guard let panel, let view else { return record }
         return Record(path: record.path, rect: panel.frame, locked: view.locked)
     }
+
     func close() {
         view?.finishEditing()
         view?.stop()
@@ -30,6 +31,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     weak var owner: StickerManager?
     var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: floating) }
     private var pendingSave: Timer?
+
     func windowDidMove(_ notification: Notification) {
         pendingSave?.invalidate()
         pendingSave = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
@@ -46,6 +48,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
             entries.append(makeWindow(record) ?? StickerEntry(record))
         }
     }
+
     func insert(_ record: Record, replacing missing: StickerEntry? = nil) throws {
         guard let entry = makeWindow(record) else { throw CocoaError(.fileReadCorruptFile) }
         if let missing, let i = entries.firstIndex(where: { $0 === missing && $0.panel == nil }) {
@@ -54,10 +57,12 @@ final class StickerWindows: NSObject, NSWindowDelegate {
             entries.append(entry)
         }
     }
+
     func remove(_ sticker: Sticker) {
         guard let i = entries.firstIndex(where: { $0.view === sticker }) else { return }
         entries.remove(at: i).close()
     }
+
     func nextOrigin() -> CGPoint {
         let screen =
             NSScreen.screens.first { $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -73,20 +78,23 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         }
         return CGPoint(x: area.midX - 78, y: area.midY - 78)
     }
+
     var level: NSWindow.Level {
         floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
     }
 
     private func makeWindow(_ record: Record) -> StickerEntry? {
         let sticker = Sticker()
-        guard sticker.load(record.path), let image = sticker.image else {
+        guard sticker.load(record.path) else {
             return nil
         }
         var rect = record.rect
         let longest = max(rect.width, rect.height)
-        let factor = (longest > 0 ? longest : 156) / max(1, image.size.width, image.size.height)
+        let factor =
+            (longest > 0 ? longest : 156) / max(1, sticker.originalSize.width, sticker.originalSize.height)
         rect.size = CGSize(
-            width: max(1, image.size.width * factor), height: max(1, image.size.height * factor))
+            width: max(1, sticker.originalSize.width * factor),
+            height: max(1, sticker.originalSize.height * factor))
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(rect) }) {
             rect.origin = nextOrigin()
         }
@@ -111,6 +119,8 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         sticker.addSubview(sticker.box)
 
         panel.orderFrontRegardless()
+        sticker.updateResolution()
         return StickerEntry(record, panel: panel)
     }
+
 }

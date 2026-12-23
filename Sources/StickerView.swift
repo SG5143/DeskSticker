@@ -10,13 +10,19 @@ final class Sticker: NSImageView {
     let box = BoundingBoxView()
     private var frames: WebPFrames?
     private var timer: Timer?
+    private(set) var originalSize = CGSize.zero
+    private var pixelLimit = 0
+    private var currentIndex = 0
+    private var generation = 0
     override var mouseDownCanMoveWindow: Bool { false }
     var start = CGPoint.zero
     var initial = CGRect.zero
     var corner: CGPoint?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func menu(for event: NSEvent) -> NSMenu? { optionsMenu() }
+
     func optionsMenu() -> NSMenu? {
         guard let owner else { return nil }
         let options = NSMenu()
@@ -28,17 +34,21 @@ final class Sticker: NSImageView {
         options.action("스티커 고정하기", self, #selector(lock), checked: locked)
         return options
     }
+
     override func rightMouseDown(with event: NSEvent) {
         if let options = menu(for: event) {
             NSMenu.popUpContextMenu(options, with: event, for: self)
         }
     }
+
     @objc func removeSticker() { owner?.remove(self) }
+
     @objc func lock() {
         locked.toggle()
         if locked { finishEditing() }
         owner?.changed()
     }
+
     private var outsideMonitors: [Any] = []
     func finishEditing() {
         corner = nil
@@ -46,6 +56,7 @@ final class Sticker: NSImageView {
         outsideMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideMonitors.removeAll()
     }
+
     private func beginEditing() {
         guard !locked, box.isHidden else { return }
         box.isHidden = false
@@ -70,9 +81,11 @@ final class Sticker: NSImageView {
             outsideMonitors.append(local)
         }
     }
+
     @objc func editSize() {
         if box.isHidden { beginEditing() } else { finishEditing() }
     }
+
     override func mouseDown(with event: NSEvent) {
         guard !locked, let window else { return }
         start = NSEvent.mouseLocation
@@ -90,6 +103,7 @@ final class Sticker: NSImageView {
         finishEditing()
         window.performDrag(with: event)
     }
+
     func drag(to point: CGPoint) {
         let dx = point.x - start.x
         let dy = point.y - start.y
@@ -107,18 +121,25 @@ final class Sticker: NSImageView {
         window?.setFrame(CGRect(x: x, y: y, width: width, height: height), display: true)
         box.needsDisplay = true
     }
+
     override func mouseDragged(with event: NSEvent) {
         if corner != nil { drag(to: NSEvent.mouseLocation) }
     }
+
     override func mouseUp(with event: NSEvent) {
         if corner != nil {
             corner = nil
+            updateResolution()
             owner?.changed()
         }
     }
+
     func load(_ path: String) -> Bool {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
-        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else {
+            return false
+        }
+        if let source = CGImageSourceCreateWithData(
+            data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
             CGImageSourceGetType(source) as String? == UTType.webP.identifier
         {
             guard CGImageSourceGetCount(source) > 0,
@@ -126,20 +147,38 @@ final class Sticker: NSImageView {
                 let w = props[kCGImagePropertyPixelWidth] as? Int,
                 let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0
             else { return false }
-            image = NSImage(size: NSSize(width: w, height: h))
+            originalSize = NSSize(width: w, height: h)
             frames = WebPFrames(source)
-            prepare(0, due: 0)
             return true
         }
         guard let image = NSImage(data: data), image.isValid else { return false }
+        originalSize = image.size
         self.image = image
         return true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if corner == nil { updateResolution() }
+    }
+
+    func updateResolution() {
+        guard frames != nil, let window, !bounds.isEmpty else { return }
+        let requested = ceil(max(bounds.width, bounds.height) * window.backingScaleFactor)
+        let limit = Int(min(requested, max(originalSize.width, originalSize.height)))
+        guard limit > 0, limit != pixelLimit else { return }
+        pixelLimit = limit
+        generation += 1
+        timer?.invalidate()
+        timer = nil
+        prepare(currentIndex, due: 0)
+    }
+
     // Keep only one pending frame per sticker, even when decoding falls behind.
     private func prepare(_ index: Int, due: TimeInterval) {
-        frames?.request(index) { [weak self] frame in
-            guard let self, self.frames != nil else { return }
+        let revision = generation
+        frames?.request(index, maxPixel: pixelLimit) { [weak self] frame in
+            guard let self, self.frames != nil, self.generation == revision else { return }
             let remaining = due - ProcessInfo.processInfo.systemUptime
             if remaining <= 0 {
                 self.present(frame, index)
@@ -152,18 +191,24 @@ final class Sticker: NSImageView {
             RunLoop.main.add(next, forMode: .common)
         }
     }
+
     private func present(_ frame: WebPFrames.Frame, _ index: Int) {
         guard let frames else { return }
-        image = NSImage(cgImage: frame.pixels, size: .zero)
+        currentIndex = index
+        let representation = NSBitmapImageRep(cgImage: frame.pixels)
+        representation.size = bounds.size
+        let displayImage = NSImage(size: bounds.size)
+        displayImage.addRepresentation(representation)
+        image = displayImage
         if frames.count > 1 {
             prepare((index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
-        } else {
-            self.frames = nil
         }
     }
+
     func stop() {
         timer?.invalidate()
         timer = nil
         frames = nil
     }
+
 }
