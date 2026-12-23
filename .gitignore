@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+._*
+
+# DeskSticker build output
+/DeskSticker.app/
+
+# Swift and Xcode
+/.build/
+/build/
+/DerivedData/
+*.dSYM/
+*.xcresult/
+xcuserdata/
+*.xcuserstate
