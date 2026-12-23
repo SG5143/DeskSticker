@@ -32,6 +32,9 @@ final class StatusMenu: NSObject {
         if manager.needsRightClickAccess {
             menu.action("고정 스티커 우클릭 허용하기", self, #selector(openAccessibility))
         }
+        if manager.store.recoveryMessage != nil {
+            menu.action("설정 복구 결과 보기…", self, #selector(showRecovery))
+        }
         if manager.store.hasPrevious {
             menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
         }
@@ -49,6 +52,16 @@ final class StatusMenu: NSObject {
         menu.addItem(.separator())
         menu.action("종료", self, #selector(quit))
         status.menu = menu
+    }
+
+    @objc private func showRecovery() {
+        guard let message = manager.store.recoveryMessage else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = "손상된 설정 파일은 보관 폴더에서 확인할 수 있습니다."
+        alert.addButton(withTitle: "닫기")
+        alert.addButton(withTitle: "보관 폴더 열기")
+        if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(manager.store.root) }
     }
 
     @objc private func openAccessibility() {
