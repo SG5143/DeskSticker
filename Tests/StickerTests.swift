@@ -37,10 +37,11 @@ struct StickerTests {
         precondition(!click.end { _ in opened += 1 })
         view.lock()
         precondition(click.begin(view))
-        precondition(click.end { target in
-            precondition(target === view)
-            opened += 1
-        })
+        precondition(
+            click.end { target in
+                precondition(target === view)
+                opened += 1
+            })
         precondition(!click.end { _ in opened += 1 })
         precondition(!click.begin(nil))
         precondition(!click.end { _ in opened += 1 })
@@ -83,20 +84,114 @@ struct StickerTests {
             precondition(rep.colorAt(x: limit - 1, y: limit / 4)!.alphaComponent < 0.05)
             if index > 0 { precondition(rep.colorAt(x: 10, y: limit / 4)!.alphaComponent < 0.05) }
         }
+        func pump(_ duration: TimeInterval) {
+            let end = Date(timeIntervalSinceNow: duration)
+            while Date() < end {
+                if let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(event)
+                }
+                NSApp.updateWindows()
+            }
+        }
         let webp = Record(path: url.path, rect: rect, locked: false)
+        windows.floating = true
         try windows.insert(webp)
         let panel = windows.entries[0].panel!
         let sticker = windows.entries[0].view!
+        panel.setFrameOrigin(
+            NSPoint(x: NSScreen.main!.visibleFrame.midX, y: NSScreen.main!.visibleFrame.midY))
         for width in [80, 220, 100] {
             panel.setContentSize(NSSize(width: width, height: width / 2))
             sticker.updateResolution()
             let expected = width * Int(panel.backingScaleFactor)
             let deadline = Date(timeIntervalSinceNow: 3)
             while sticker.image?.representations.first?.pixelsWide != expected && Date() < deadline {
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                pump(0.01)
             }
             precondition(sticker.image?.representations.first?.pixelsWide == expected)
         }
+        func waitFor(_ condition: () -> Bool, line: UInt = #line) {
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while !condition() && Date() < deadline {
+                pump(0.02)
+            }
+            precondition(condition(), "상태 변경 시간 초과", line: line)
+        }
+        func checkPaused(line: UInt = #line) {
+            let last = sticker.image
+            pump(0.45)
+            precondition(sticker.image === last, "가려진 상태에서 프레임 변경", line: line)
+        }
+        let statusMenu = StatusMenu(manager: manager)
+        precondition(sticker.meter == nil)
+        statusMenu.toggleDebug()
+        waitFor { (sticker.meter?.fps ?? 0) > 0 }
+        let beforeCover = sticker.image
+        waitFor { sticker.image !== beforeCover }
+        let cover = NSPanel(
+            contentRect: panel.frame.insetBy(dx: -20, dy: -20),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        cover.isOpaque = true
+        cover.backgroundColor = .windowBackgroundColor
+        cover.hidesOnDeactivate = false
+        cover.level = .modalPanel
+        cover.orderFrontRegardless()
+        waitFor { !panel.occlusionState.contains(.visible) }
+        checkPaused()
+        waitFor { sticker.meter?.fps == 0 && sticker.pauseReason == "가려짐" }
+        precondition(statusMenu.status.menu!.items.contains { $0.title.contains("가려짐") && $0.title.hasSuffix(" 0 FPS") })
+        let paused = sticker.image
+        cover.setFrameOrigin(NSPoint(x: panel.frame.midX, y: panel.frame.minY))
+        waitFor { sticker.image !== paused }
+        cover.orderOut(nil)
+        let gifURL = root.appendingPathComponent("two-frames.gif")
+        let gif = CGImageDestinationCreateWithURL(gifURL as CFURL, "com.compuserve.gif" as CFString, 2, nil)!
+        CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for index in 0...1 {
+            CGImageDestinationAddImage(gif, CGImageSourceCreateImageAtIndex(source, index, nil)!, nil)
+        }
+        precondition(CGImageDestinationFinalize(gif))
+        try windows.insert(
+            Record(path: gifURL.path, rect: panel.frame.offsetBy(dx: 150, dy: 0), locked: false))
+        manager.changed()
+        let gifView = windows.entries[1].view!
+        waitFor { (gifView.meter?.fps ?? 0) > 0 }
+        print("WebP", sticker.meter?.fps ?? -1, "GIF", gifView.meter?.fps ?? -1)
+        waitFor { gifView.animates }
+        cover.setFrame(windows.entries[1].panel!.frame.insetBy(dx: -10, dy: -10), display: true)
+        cover.orderFrontRegardless()
+        waitFor { !gifView.animates }
+        waitFor { gifView.meter?.fps == 0 }
+        let uncovered = sticker.image
+        waitFor { sticker.image !== uncovered }
+        cover.orderOut(nil)
+        waitFor { gifView.animates }
+        windows.environmentChanged(Notification(name: NSWorkspace.screensDidSleepNotification))
+        windows.environmentChanged(Notification(name: Notification.Name("com.apple.screenIsLocked")))
+        windows.environmentChanged(Notification(name: NSWorkspace.screensDidWakeNotification))
+        checkPaused()
+        precondition(!gifView.animates && sticker.pauseReason == "화면 잠금")
+        let asleep = sticker.image
+        windows.environmentChanged(Notification(name: Notification.Name("com.apple.screenIsUnlocked")))
+        waitFor { sticker.image !== asleep && gifView.animates }
+        statusMenu.toggleDebug()
+        precondition(sticker.meter == nil && gifView.meter == nil)
+        windows.replace(with: Layout(records: [], floating: false))
+        windows.replace(with: Layout(records: [missing, image], floating: false))
+        manager.changed()
+        let choices = statusMenu.status.menu!.items.first { $0.title.hasPrefix("파일 없음") }!.submenu!
+        precondition(choices.items.count == 2)
+        let target = choices.items.last!.representedObject as! StickerEntry
+        let present = windows.entries[1]
+        try manager.removeMissing(present)
+        precondition(windows.entries.count == 2)
+        try manager.removeMissing(target)
+        precondition(windows.entries.count == 1 && windows.entries.first === present)
+        let afterRemoval = try store.read(store.current)
+        let beforeRemoval = try store.read(store.previous)
+        precondition(afterRemoval.records.count == 1 && afterRemoval.records.first?.path == path)
+        precondition(beforeRemoval.records.count == 2 && fm.fileExists(atPath: path))
+        precondition(!statusMenu.status.menu!.items.contains { $0.title.hasPrefix("파일 없음") })
         windows.replace(with: Layout(records: [], floating: false))
         print("Sticker tests passed")
     }
