@@ -1,0 +1,55 @@
+import Cocoa
+import Testing
+
+@testable import DeskSticker
+
+extension WindowTests {
+    @Suite("고정과 우클릭")
+    @MainActor struct StickerLockTests {
+        @Test("고정하면 클릭이 통과하고 해제하면 다시 받는다")
+        func clickThrough() throws {
+            let session = try StickerSession()
+            defer { session.close() }
+            let view = try session.add()
+            let panel = try #require(view.window)
+            view.lock()
+            #expect(panel.ignoresMouseEvents)
+            if !AXIsProcessTrusted() { #expect(session.manager.needsRightClickAccess) }
+            view.lock()
+            #expect(!panel.ignoresMouseEvents)
+            #expect(!session.manager.needsRightClickAccess)
+        }
+
+        @Test("고정된 스티커의 우클릭 메뉴를 한 번만 연다")
+        func rightClick() throws {
+            let session = try StickerSession()
+            defer { session.close() }
+            let view = try session.add()
+            var click = LockedClick()
+            var opened: [Sticker] = []
+            let show: (Sticker) -> Void = { opened.append($0) }
+            #expect(click.begin(view) == false)
+            #expect(click.end(show: show) == false)
+            view.lock()
+            #expect(click.begin(view) == true)
+            #expect(click.end(show: show) == true)
+            #expect(click.end(show: show) == false)
+            #expect(click.begin(nil) == false)
+            #expect(click.end(show: show) == false)
+            #expect(opened == [view])
+        }
+
+        @Test("우클릭 도중 고정을 해제하면 메뉴가 열리지 않는다")
+        func unlockDuringClick() throws {
+            let session = try StickerSession()
+            defer { session.close() }
+            let view = try session.add()
+            view.lock()
+            var click = LockedClick()
+            #expect(click.begin(view) == true)
+            view.lock()
+            let consumed = click.end { _ in Issue.record("고정 해제 후 메뉴 표시") }
+            #expect(consumed)
+        }
+    }
+}
