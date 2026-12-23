@@ -4,9 +4,10 @@ final class MouseEventRouter {
     private var panels: [NSPanel] = []
     deinit { update([]) }
     private var rightTap: CFMachPort?
-    private var rightMonitor: Any?
-    private var localMonitor: Any?
-    private var swallowedDown = false
+    private var permissionTimer: Timer?
+    private var click = LockedClick()
+    var onRoutingChange: (() -> Void)?
+    var needsPermission: Bool { !panels.isEmpty && rightTap == nil }
 
     // WindowServer는 화면 왼쪽 위를 원점으로 삼고, 앞에 있는 창부터 순서대로 반환
     private func lockedSticker(at point: CGPoint) -> Sticker? {
@@ -38,67 +39,94 @@ final class MouseEventRouter {
         return nil
     }
 
-    private func openLockedMenu(at point: CGPoint) -> Bool {
-        guard let sticker = lockedSticker(at: point) else { return false }
-        DispatchQueue.main.async { [weak sticker] in
-            guard let sticker, sticker.locked, sticker.window?.isVisible == true else { return }
-            sticker.optionsMenu()?.popUp(positioning: nil, at: point, in: nil)
+    // 다른 앱에 전달된 이벤트는 취소할 수 없으므로 이벤트 탭에서만 메뉴를 염
+    func update(_ windows: [NSPanel]) {
+        panels = windows.filter { $0.ignoresMouseEvents }
+        if panels.isEmpty {
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+            disconnect()
+            return
         }
-        return true
+        if permissionTimer == nil {
+            let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                let previous = self.needsPermission
+                self.syncAccess()
+                if previous != self.needsPermission { self.onRoutingChange?() }
+            }
+            timer.tolerance = 1
+            permissionTimer = timer
+        }
+        syncAccess()
     }
 
-    func update(_ windows: [NSPanel]) {
-        panels = windows
-        let active = panels.contains { $0.ignoresMouseEvents == true }
-        if !active {
-            if let tap = rightTap {
-                CFMachPortInvalidate(tap)
-                rightTap = nil
-            }
-            if let monitor = rightMonitor {
-                NSEvent.removeMonitor(monitor)
-                rightMonitor = nil
-            }
-            if let monitor = localMonitor {
-                NSEvent.removeMonitor(monitor)
-                localMonitor = nil
-            }
-            swallowedDown = false
+    private func disconnect() {
+        if let tap = rightTap { CFMachPortInvalidate(tap) }
+        rightTap = nil
+        click = LockedClick()
+    }
+
+    private func syncAccess() {
+        guard AXIsProcessTrusted() else {
+            disconnect()
             return
         }
-        guard rightTap == nil, rightMonitor == nil else { return }
+        if let tap = rightTap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) { return }
+        disconnect()
         let mask: CGEventMask =
             (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue)
-        if AXIsProcessTrusted(),
-            let tap = CGEvent.tapCreate(
-                tap: .cgSessionEventTap,
-                place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
-                callback: { _, type, event, context in
-                    let owner = Unmanaged<MouseEventRouter>.fromOpaque(context!).takeUnretainedValue()
-                    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                        if let tap = owner.rightTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                    } else if type == .rightMouseDown {
-                        owner.swallowedDown = owner.openLockedMenu(at: event.unflippedLocation)
-                        if owner.swallowedDown { return nil }
-                    } else if type == .rightMouseUp && owner.swallowedDown {
-                        owner.swallowedDown = false
-                        return nil
-                    }
-                    return Unmanaged.passUnretained(event)
-                }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        {
-            rightTap = tap
-            CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
-            return
-        }
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: { _, type, event, context in
+                let owner = Unmanaged<MouseEventRouter>.fromOpaque(context!).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    owner.click = LockedClick()
+                    if let tap = owner.rightTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                } else if owner.consume(type, at: event.unflippedLocation) {
+                    return nil
+                }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
+            let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        else { return }
+        rightTap = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    }
 
-        // 손쉬운 사용 권한이 없으면 전역 마우스 이벤트를 감지할 수만 있고 차단할 수 없음
-        rightMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { [weak self] _ in
-            _ = self?.openLockedMenu(at: NSEvent.mouseLocation)
+    private func consume(_ type: CGEventType, at point: CGPoint) -> Bool {
+        if type == .rightMouseDown {
+            let target = lockedSticker(at: point)
+            return click.begin(target)
         }
+        guard type == .rightMouseUp else { return false }
+        return click.end { sticker in
+            DispatchQueue.main.async { [weak sticker] in
+                guard let sticker, sticker.locked, let window = sticker.window,
+                      window.isVisible, window.frame.contains(point) else { return }
+                sticker.optionsMenu()?.popUp(positioning: nil, at: point, in: nil)
+            }
+        }
+    }
+}
 
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-            self?.openLockedMenu(at: NSEvent.mouseLocation) == true ? nil : event
-        }
+// 누름과 뗌을 모두 차단한 후에만 메뉴를 한 번 표시
+struct LockedClick {
+    private weak var target: Sticker?
+    private var captured = false
+
+    mutating func begin(_ sticker: Sticker?) -> Bool {
+        target = sticker
+        captured = sticker?.locked == true
+        return captured
+    }
+
+    mutating func end(show: (Sticker) -> Void) -> Bool {
+        guard captured else { return false }
+        captured = false
+        if let target, target.locked { show(target) }
+        target = nil
+        return true
     }
 }
