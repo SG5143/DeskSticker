@@ -62,7 +62,7 @@ final class Sticker: NSImageView {
         box.isHidden = false
         box.needsDisplay = true
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        // Global monitors only receive events sent to other apps.
+        // 전역 모니터는 다른 앱으로 전달되는 이벤트만 받는다.
         if let global = NSEvent.addGlobalMonitorForEvents(
             matching: clicks,
             handler: { [weak self] _ in
@@ -162,6 +162,7 @@ final class Sticker: NSImageView {
         if corner == nil { updateResolution() }
     }
 
+    // 크기를 조절하는 동안에는 기존 프레임을 사용하고, 조절이 끝나면 최종 크기에 맞춰 다시 디코딩한다.
     func updateResolution() {
         guard frames != nil, let window, !bounds.isEmpty else { return }
         let requested = ceil(max(bounds.width, bounds.height) * window.backingScaleFactor)
@@ -174,7 +175,7 @@ final class Sticker: NSImageView {
         prepare(currentIndex, due: 0)
     }
 
-    // Keep only one pending frame per sticker, even when decoding falls behind.
+    // 디코딩이 늦어져도 스티커마다 대기 중인 프레임은 하나만 유지
     private func prepare(_ index: Int, due: TimeInterval) {
         let revision = generation
         frames?.request(index, maxPixel: pixelLimit) { [weak self] frame in

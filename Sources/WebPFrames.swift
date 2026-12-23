@@ -18,6 +18,7 @@ final class WebPFrames {
     }
     private let source: CGImageSource
     private let id = UUID().uuidString
+    // 캐시된 프레임의 해상도는 디코딩 전용 직렬 큐에서만 읽고 변경
     private var cachedLimit = 0
     let count: Int
     init(_ source: CGImageSource) {

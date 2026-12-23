@@ -8,7 +8,7 @@ final class MouseEventRouter {
     private var localMonitor: Any?
     private var swallowedDown = false
 
-    // WindowServer lists windows front to back in top-left screen coordinates.
+    // WindowServer는 화면 왼쪽 위를 원점으로 삼고, 앞에 있는 창부터 순서대로 반환
     private func lockedSticker(at point: CGPoint) -> Sticker? {
         let candidates = panels.compactMap { panel -> NSPanel? in
             guard panel.isVisible, panel.isOnActiveSpace,
@@ -91,10 +91,12 @@ final class MouseEventRouter {
             CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
             return
         }
-        // Without Accessibility access, global mouse events are observation-only.
+
+        // 손쉬운 사용 권한이 없으면 전역 마우스 이벤트를 감지할 수만 있고 차단할 수 없음
         rightMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { [weak self] _ in
             _ = self?.openLockedMenu(at: NSEvent.mouseLocation)
         }
+
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
             self?.openLockedMenu(at: NSEvent.mouseLocation) == true ? nil : event
         }
