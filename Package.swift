@@ -18,6 +18,7 @@ let package = Package(
             name: "DeskStickerTests",
             dependencies: ["DeskSticker"],
             path: "Tests",
+            exclude: ["README.md"],
             resources: [.process("Fixtures")]
         ),
     ],
