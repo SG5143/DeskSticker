@@ -67,6 +67,26 @@ final class StickerManager: NSObject {
         changed()
     }
 
+    @objc func confirmRemoval(_ sender: NSMenuItem) {
+        guard let entry = sender.representedObject as? StickerEntry, entry.panel == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "‘\(entry.name)’ 항목을 목록에서 삭제할까요?"
+        alert.informativeText = "아래 경로의 등록 정보만 제거합니다. 이미지 파일은 삭제하지 않습니다.\n\n\(entry.record.path)"
+        alert.addButton(withTitle: "삭제")
+        alert.addButton(withTitle: "취소")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do { try removeMissing(entry) } catch { report(error) }
+    }
+
+    func removeMissing(_ entry: StickerEntry) throws {
+        guard entry.panel == nil, let index = windows.entries.firstIndex(where: { $0 === entry }) else { return }
+        var layout = windows.layout
+        layout.records.remove(at: index)
+        try store.save(layout)
+        windows.removeMissing(entry)
+        refresh()
+    }
+
     @objc func reconnect(_ sender: NSMenuItem) {
         guard let entry = sender.representedObject as? StickerEntry,
             entry.panel == nil, let url = ImagePicker.choose(multiple: false).first

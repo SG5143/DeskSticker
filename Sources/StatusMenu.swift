@@ -40,8 +40,14 @@ final class StatusMenu: NSObject {
             menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
         }
         for entry in manager.windows.entries where entry.panel == nil {
-            menu.action("파일 다시 연결 (\(entry.name))…", manager, #selector(StickerManager.reconnect(_:)))
-            menu.items.last?.representedObject = entry
+            let title = "파일 없음 · \(entry.name)"
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            item.toolTip = entry.record.path
+            let choices = NSMenu(title: title)
+            choices.action("파일 다시 연결…", manager, #selector(StickerManager.reconnect(_:)))
+            choices.action("목록에서 삭제…", manager, #selector(StickerManager.confirmRemoval(_:)))
+            for choice in choices.items { choice.representedObject = entry }
+            item.submenu = choices
         }
         for entry in manager.windows.entries {
             if let sticker = entry.view, sticker.locked {

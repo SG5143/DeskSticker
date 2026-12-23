@@ -121,6 +121,11 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         entries.remove(at: i).close()
     }
 
+    func removeMissing(_ entry: StickerEntry) {
+        guard entry.panel == nil else { return }
+        entries.removeAll { $0 === entry }
+    }
+
     func nextOrigin() -> CGPoint {
         let screen =
             NSScreen.screens.first { $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
