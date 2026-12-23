@@ -31,11 +31,28 @@ struct StickerTests {
         let view = second.view!
         view.editSize()
         precondition(view.box.superview === view && !view.box.isHidden)
+        var click = LockedClick()
+        var opened = 0
+        precondition(!click.begin(view))
+        precondition(!click.end { _ in opened += 1 })
         view.lock()
+        precondition(click.begin(view))
+        precondition(click.end { target in
+            precondition(target === view)
+            opened += 1
+        })
+        precondition(!click.end { _ in opened += 1 })
+        precondition(!click.begin(nil))
+        precondition(!click.end { _ in opened += 1 })
+        precondition(opened == 1)
+        if !AXIsProcessTrusted() { precondition(manager.needsRightClickAccess) }
         precondition(view.box.isHidden && second.panel!.ignoresMouseEvents)
         view.editSize()
         precondition(view.box.isHidden && view.optionsMenu()!.items[2].isEnabled == false)
+        precondition(click.begin(view))
         view.lock()
+        precondition(click.end { _ in opened += 1 })
+        precondition(opened == 1 && !manager.needsRightClickAccess)
         precondition(!second.panel!.ignoresMouseEvents)
         try windows.insert(image, replacing: first)
         precondition(windows.entries.count == 2 && windows.entries[1] === second)
