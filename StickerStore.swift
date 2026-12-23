@@ -70,7 +70,7 @@ final class StickerStore {
             && rect.size.width <= 8192 && rect.size.height <= 8192
     }
 
-    // 새 버전의 필드 구조가 다를경우 덮어쓰기를 막음
+    // 지원하지 않는 버전의 설정은 덮어쓰지 않음
     private func inspect(_ data: Data) throws -> Candidate? {
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(Header.self, from: data) else { return nil }
@@ -88,7 +88,7 @@ final class StickerStore {
             else { return nil }
             return record
         }
-        // 유효한 빈 목록은 위에서 처리. 전부 손상된 목록의 경우 빈 목록으로 저장하지 않음
+        // 모든 항목이 손상돼도 빈 목록으로 저장하지 않음
         guard !records.isEmpty else { return nil }
         return Candidate(
             layout: Layout(records: records, floating: object["floating"] as? Bool ?? false),
@@ -126,7 +126,7 @@ final class StickerStore {
         let first = try primary.flatMap(inspect)
         let second = try mirror.flatMap(inspect)
         let candidates = [first, second].compactMap { $0 }
-        // 정상적인 빈 목록은 존중하되 오래된 백업으로 최신 정상 항목을 지우지 않는다.
+        // 오래된 백업으로 현재 스티커가 사라지지 않게 확인
         let survivingPaths = first?.layout.records.map { $0.path } ?? []
         var selected = candidates.first {
             $0.complete && Set($0.layout.records.map { $0.path }).isSuperset(of: survivingPaths)
@@ -136,7 +136,7 @@ final class StickerStore {
             let old = try contents(previous)
             if primary == nil && mirror == nil && old == nil { return nil }
             let prior = try old.flatMap(inspect)
-            // 현재 목록의 정상 항목을 우선하고, 더 많은 항목을 살릴 수 있으면 직전 설정을 사용한다.
+            // 현재 스티커를 모두 포함하고 더 많이 복구할 수 있으면 직전 설정 사용
             selected = candidates.filter {
                 Set($0.layout.records.map { $0.path }).isSuperset(of: survivingPaths)
             }.max { $0.layout.records.count < $1.layout.records.count }
@@ -177,7 +177,7 @@ final class StickerStore {
         let primary = try contents(current)
         let mirror = try contents(backup)
 
-        // 실행 중 파일 손상이 감지될 경우 다음 실행의 복구 기회를 남김
+        // 다음 실행 때 복구할 수 있도록 손상된 설정 보존
         if let primary {
             guard let old = try inspect(primary), old.complete else { throw CocoaError(.fileReadCorruptFile) }
             if let mirror, mirror != primary, try inspect(mirror)?.complete != true {

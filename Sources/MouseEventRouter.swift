@@ -9,7 +9,7 @@ final class MouseEventRouter {
     var onRoutingChange: (() -> Void)?
     var needsPermission: Bool { !panels.isEmpty && rightTap == nil }
 
-    // WindowServer는 화면 왼쪽 위를 원점으로 삼고, 앞에 있는 창부터 순서대로 반환
+    // 화면 왼쪽 위를 기준으로 맨 앞 창부터 확인
     private func lockedSticker(at point: CGPoint) -> Sticker? {
         let candidates = panels.compactMap { panel -> NSPanel? in
             guard panel.isVisible, panel.isOnActiveSpace,
@@ -39,7 +39,7 @@ final class MouseEventRouter {
         return nil
     }
 
-    // 다른 앱에 전달된 이벤트는 취소할 수 없으므로 이벤트 탭에서만 메뉴를 염
+    // 아래 창으로 우클릭이 전달되지 않을 때만 메뉴 표시
     func update(_ windows: [NSPanel]) {
         panels = windows.filter { $0.ignoresMouseEvents }
         if panels.isEmpty {
@@ -111,7 +111,7 @@ final class MouseEventRouter {
     }
 }
 
-// 누름과 뗌을 모두 차단한 후에만 메뉴를 한 번 표시
+// 우클릭 버튼을 눌렀다 떼면 메뉴를 한 번만 표시
 struct LockedClick {
     private weak var target: Sticker?
     private var captured = false

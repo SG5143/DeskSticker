@@ -1,6 +1,6 @@
 import Cocoa
 
-// 이미지 파일이 없어도 사용자가 다시 연결할 때까지 저장된 위치와 크기 유지
+// 파일이 없어도 스티커 위치와 크기 유지
 final class StickerEntry {
     let record: Record
     let panel: NSPanel?
