@@ -14,6 +14,9 @@ final class Sticker: NSImageView {
     private var pixelLimit = 0
     private var currentIndex = 0
     private var generation = 0
+    private(set) var pauseReason: String? = "가려짐"
+    private var playbackActive: Bool { pauseReason == nil }
+
     override var mouseDownCanMoveWindow: Bool { false }
     var start = CGPoint.zero
     var initial = CGRect.zero
@@ -135,6 +138,7 @@ final class Sticker: NSImageView {
     }
 
     func load(_ path: String) -> Bool {
+        animates = false
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else {
             return false
         }
@@ -157,6 +161,26 @@ final class Sticker: NSImageView {
         return true
     }
 
+    func setPlaybackPause(_ reason: String?) {
+        let wasActive = playbackActive
+        pauseReason = reason
+        let active = playbackActive
+        guard active != wasActive else { return }
+        if let frames {
+            if active {
+                if frames.count > 1 && image != nil { pixelLimit = 0 }
+                updateResolution()
+            } else if frames.count > 1 && image != nil {
+                // 이미지 처리 중 재생이 멈추면 자동으로 다시 시작하지 않도록 처리
+                generation += 1
+                timer?.invalidate()
+                timer = nil
+            }
+        } else {
+            animates = active
+        }
+    }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         if corner == nil { updateResolution() }
@@ -164,7 +188,7 @@ final class Sticker: NSImageView {
 
     // 크기를 조절하는 동안에는 기존 프레임을 사용하고, 조절이 끝나면 최종 크기에 맞춰 다시 디코딩한다.
     func updateResolution() {
-        guard frames != nil, let window, !bounds.isEmpty else { return }
+        guard playbackActive || image == nil, frames != nil, let window, !bounds.isEmpty else { return }
         let requested = ceil(max(bounds.width, bounds.height) * window.backingScaleFactor)
         let limit = Int(min(requested, max(originalSize.width, originalSize.height)))
         guard limit > 0, limit != pixelLimit else { return }
@@ -194,19 +218,22 @@ final class Sticker: NSImageView {
     }
 
     private func present(_ frame: WebPFrames.Frame, _ index: Int) {
-        guard let frames else { return }
+        guard let frames, playbackActive || image == nil || frames.count == 1 else { return }
         currentIndex = index
         let representation = NSBitmapImageRep(cgImage: frame.pixels)
         representation.size = bounds.size
         let displayImage = NSImage(size: bounds.size)
         displayImage.addRepresentation(representation)
         image = displayImage
-        if frames.count > 1 {
+        if frames.count > 1 && playbackActive {
             prepare((index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
         }
     }
 
     func stop() {
+        pauseReason = "종료"
+        animates = false
+        generation += 1
         timer?.invalidate()
         timer = nil
         frames = nil

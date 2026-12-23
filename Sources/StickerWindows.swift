@@ -32,6 +32,64 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: floating) }
     private var pendingSave: Timer?
 
+    private var pausedFor = Set<Notification.Name>()
+    private static let lock = Notification.Name("com.apple.screenIsLocked")
+    private static let unlock = Notification.Name("com.apple.screenIsUnlocked")
+
+    override init() {
+        super.init()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [
+            NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.activeSpaceDidChangeNotification,
+        ] {
+            center.addObserver(self, selector: #selector(environmentChanged(_:)), name: name, object: nil)
+        }
+        for name in [Self.lock, Self.unlock] {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(environmentChanged(_:)), name: name, object: nil,
+                suspensionBehavior: .deliverImmediately)
+        }
+    }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
+    }
+
+    // 화면 잠금과 절전이 모두 풀려야 재생
+    @objc func environmentChanged(_ notification: Notification) {
+        switch notification.name {
+        case NSWorkspace.didWakeNotification: pausedFor.remove(NSWorkspace.willSleepNotification)
+        case NSWorkspace.screensDidWakeNotification: pausedFor.remove(NSWorkspace.screensDidSleepNotification)
+        case NSWorkspace.sessionDidBecomeActiveNotification:
+            pausedFor.remove(NSWorkspace.sessionDidResignActiveNotification)
+        case Self.unlock: pausedFor.remove(Self.lock)
+        case NSWorkspace.activeSpaceDidChangeNotification: break
+        default: pausedFor.insert(notification.name)
+        }
+        for entry in entries {
+            if let panel = entry.panel { updatePlayback(panel) }
+        }
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if let panel = notification.object as? NSPanel { updatePlayback(panel) }
+    }
+
+    private func updatePlayback(_ panel: NSPanel) {
+        let reason: String?
+        if pausedFor.contains(Self.lock) { reason = "화면 잠금" }
+        else if pausedFor.contains(NSWorkspace.sessionDidResignActiveNotification) { reason = "세션 비활성" }
+        else if !pausedFor.isEmpty { reason = "절전" }
+        else if !panel.isOnActiveSpace { reason = "다른 데스크톱" }
+        else if !panel.isVisible || !panel.occlusionState.contains(.visible) { reason = "가려짐" }
+        else { reason = nil }
+        (panel.contentView as? Sticker)?.setPlaybackPause(reason)
+    }
+
     func windowDidMove(_ notification: Notification) {
         pendingSave?.invalidate()
         pendingSave = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
@@ -112,14 +170,14 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         sticker.owner = owner
         sticker.locked = record.locked
         sticker.imageScaling = .scaleProportionallyUpOrDown
-        sticker.animates = true
         sticker.box.frame = sticker.bounds
         sticker.box.autoresizingMask = [.width, .height]
         sticker.box.isHidden = true
         sticker.addSubview(sticker.box)
 
-        panel.orderFrontRegardless()
         sticker.updateResolution()
+        panel.orderFrontRegardless()
+        updatePlayback(panel)
         return StickerEntry(record, panel: panel)
     }
 
