@@ -2,6 +2,7 @@ import Cocoa
 
 @main
 struct StickerTests {
+
     @MainActor static func main() throws {
         _ = NSApplication.shared
         let fm = FileManager.default
@@ -46,6 +47,41 @@ struct StickerTests {
         let previous = try store.read(store.previous)
         precondition(previous.records.count == 2)
         windows.replace(with: Layout(records: [], floating: false))
+        let url = URL(fileURLWithPath: "Tests/Fixtures/moving-oval.webp")
+        let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
+        let frames = WebPFrames(source)
+        for (index, limit) in [(0, 312), (1, 312), (5, 312), (0, 624), (0, 156)] {
+            var result: WebPFrames.Frame?
+            frames.request(index, maxPixel: limit) { result = $0 }
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while result == nil && Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            let frame = result!
+            precondition(frame.pixels.width == limit && frame.pixels.height == limit / 2)
+            precondition(abs(frame.delay - 0.1) < 0.001)
+            let rep = NSBitmapImageRep(cgImage: frame.pixels)
+            let x = (index * 300 + 125) * limit / 2048
+            precondition(rep.colorAt(x: x, y: limit / 4)!.alphaComponent > 0.95)
+            precondition(rep.colorAt(x: limit - 1, y: limit / 4)!.alphaComponent < 0.05)
+            if index > 0 { precondition(rep.colorAt(x: 10, y: limit / 4)!.alphaComponent < 0.05) }
+        }
+        let webp = Record(path: url.path, rect: rect, locked: false)
+        try windows.insert(webp)
+        let panel = windows.entries[0].panel!
+        let sticker = windows.entries[0].view!
+        for width in [80, 220, 100] {
+            panel.setContentSize(NSSize(width: width, height: width / 2))
+            sticker.updateResolution()
+            let expected = width * Int(panel.backingScaleFactor)
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while sticker.image?.representations.first?.pixelsWide != expected && Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            precondition(sticker.image?.representations.first?.pixelsWide == expected)
+        }
+        windows.replace(with: Layout(records: [], floating: false))
         print("Sticker tests passed")
     }
+
 }
