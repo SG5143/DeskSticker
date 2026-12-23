@@ -1,5 +1,5 @@
-import Foundation
 import CoreGraphics
+import Foundation
 
 struct Record: Codable {
     let path: String
@@ -16,65 +16,183 @@ struct Layout: Codable {
 final class StickerStore {
     let root: URL
     private let fm = FileManager.default
-    init(root: URL = FileManager.default.urls(for:.applicationSupportDirectory, in:.userDomainMask)[0]
-        .appendingPathComponent("DeskSticker")) { self.root = root }
+    init(
+        root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("DeskSticker")
+    ) { self.root = root }
 
     var images: URL { root.appendingPathComponent("Images") }
     var current: URL { root.appendingPathComponent("settings.json") }
     var backup: URL { root.appendingPathComponent("backup.json") }
     var previous: URL { root.appendingPathComponent("previous.json") }
-    var hasPrevious: Bool { fm.fileExists(atPath:previous.path) }
+    var hasPrevious: Bool { fm.fileExists(atPath: previous.path) }
 
     func archive(_ source: URL) throws -> String {
         let folder = images.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at:folder, withIntermediateDirectories:true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let target = folder.appendingPathComponent(source.lastPathComponent)
-        try Data(contentsOf:source).write(to:target, options:.atomic)
+        try Data(contentsOf: source).write(to: target, options: .atomic)
         return target.path
     }
 
-    func read(_ file: URL) throws -> Layout {
-        let layout = try JSONDecoder().decode(Layout.self, from:Data(contentsOf:file))
-        guard layout.version == 1 else { throw CocoaError(.coderReadCorrupt, userInfo:["version":layout.version]) }
-        for item in layout.records {
-            guard item.path.hasPrefix("/"), item.rect.width > 0, item.rect.height > 0,
-                  item.rect.width <= 8192, item.rect.height <= 8192 else { throw CocoaError(.fileReadCorruptFile) }
+    private(set) var recoveryMessage: String?
+
+    private struct Header: Decodable {
+        let version: Int
+    }
+
+    private struct Candidate {
+        let layout: Layout
+        let skipped: Int
+        var complete = true
+    }
+
+    private enum StoreError: LocalizedError {
+        case unsupported(Int)
+        case invalidLayout
+        case unrecoverable
+        var errorDescription: String? {
+            switch self {
+            case .unsupported(let version):
+                return "설정 버전 \(version)을 지원하지 않아 기존 파일을 그대로 두었습니다."
+            case .invalidLayout:
+                return "스티커 설정이 올바르지 않아 저장하지 않았습니다."
+            case .unrecoverable:
+                return "복구 가능한 설정이 없습니다. 기존 파일을 그대로 두었습니다."
+            }
         }
-        return layout
+    }
+
+    private func valid(_ record: Record) -> Bool {
+        let rect = record.rect
+        return record.path.hasPrefix("/") && rect.origin.x.isFinite && rect.origin.y.isFinite
+            && rect.size.width > 0 && rect.size.height > 0
+            && rect.size.width <= 8192 && rect.size.height <= 8192
+    }
+
+    // 새 버전의 필드 구조가 다를경우 덮어쓰기를 막음
+    private func inspect(_ data: Data) throws -> Candidate? {
+        let decoder = JSONDecoder()
+        guard let header = try? decoder.decode(Header.self, from: data) else { return nil }
+        guard header.version == 1 else { throw StoreError.unsupported(header.version) }
+        if let layout = try? decoder.decode(Layout.self, from: data), layout.records.allSatisfy(valid) {
+            return Candidate(layout: layout, skipped: 0)
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let rows = object["records"] as? [Any]
+        else { return nil }
+        let records = rows.compactMap { row -> Record? in
+            guard let fields = row as? [String: Any],
+                let bytes = try? JSONSerialization.data(withJSONObject: fields),
+                let record = try? decoder.decode(Record.self, from: bytes), valid(record)
+            else { return nil }
+            return record
+        }
+        // 유효한 빈 목록은 위에서 처리. 전부 손상된 목록의 경우 빈 목록으로 저장하지 않음
+        guard !records.isEmpty else { return nil }
+        return Candidate(
+            layout: Layout(records: records, floating: object["floating"] as? Bool ?? false),
+            skipped: rows.count - records.count, complete: false)
+    }
+
+    func read(_ file: URL) throws -> Layout {
+        guard let candidate = try inspect(Data(contentsOf: file)), candidate.complete
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return candidate.layout
+    }
+
+    private func contents(_ file: URL) throws -> Data? {
+        do { return try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    private func encode(_ layout: Layout) throws -> Data {
+        guard layout.version == 1, layout.records.allSatisfy(valid) else {
+            throw StoreError.invalidLayout
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(layout)
+    }
+
+    private func preserve(_ data: Data, from file: URL) throws {
+        let name = "damaged-\(file.deletingPathExtension().lastPathComponent)-\(UUID()).json"
+        try data.write(to: root.appendingPathComponent(name), options: .atomic)
     }
 
     func restore() throws -> Layout? {
-        let files = [current,backup,previous]
-        guard files.contains(where:{ fm.fileExists(atPath:$0.path) }) else { return nil }
-        for file in files where fm.fileExists(atPath:file.path) {
-            let layout: Layout
-            do { layout = try read(file) }
-            catch {
-                if (error as NSError).userInfo["version"] != nil { throw error }
-                continue
-            }
-            if file != current {
-                if fm.fileExists(atPath:current.path) {
-                    try fm.copyItem(at:current,to:root.appendingPathComponent("damaged-\(UUID()).json"))
-                }
-                try Data(contentsOf:file).write(to:current,options:.atomic)
-            }
-            try save(layout)
-            return layout
+        recoveryMessage = nil
+        let primary = try contents(current)
+        let mirror = try contents(backup)
+        let first = try primary.flatMap(inspect)
+        let second = try mirror.flatMap(inspect)
+        let candidates = [first, second].compactMap { $0 }
+        // 정상적인 빈 목록은 존중하되 오래된 백업으로 최신 정상 항목을 지우지 않는다.
+        let survivingPaths = first?.layout.records.map { $0.path } ?? []
+        var selected = candidates.first {
+            $0.complete && Set($0.layout.records.map { $0.path }).isSuperset(of: survivingPaths)
         }
-        throw CocoaError(.fileReadCorruptFile)
+        var usedPrevious = false
+        if selected == nil {
+            let old = try contents(previous)
+            if primary == nil && mirror == nil && old == nil { return nil }
+            let prior = try old.flatMap(inspect)
+            // 현재 목록의 정상 항목을 우선하고, 더 많은 항목을 살릴 수 있으면 직전 설정을 사용한다.
+            selected = candidates.filter {
+                Set($0.layout.records.map { $0.path }).isSuperset(of: survivingPaths)
+            }.max { $0.layout.records.count < $1.layout.records.count }
+            let surviving = selected?.layout.records ?? []
+            if let prior,
+                selected == nil
+                    || (prior.layout.records.count > surviving.count
+                        && Set(prior.layout.records.map { $0.path }).isSuperset(of: surviving.map { $0.path }))
+            {
+                selected = prior
+                usedPrevious = true
+            }
+        }
+        guard let selected else { throw StoreError.unrecoverable }
+        let data = try encode(selected.layout)
+        if let primary, first?.complete != true { try preserve(primary, from: current) }
+        if let mirror, second?.complete != true { try preserve(mirror, from: backup) }
+        if first?.complete != true {
+            recoveryMessage = usedPrevious ? "직전 설정에서 복구했습니다." : "백업에서 복구했습니다."
+            if !selected.complete {
+                recoveryMessage = "스티커 설정 일부를 복구했습니다."
+            }
+            if selected.skipped > 0 {
+                recoveryMessage =
+                    "스티커 \(selected.layout.records.count)개를 복구했습니다. 손상된 항목 \(selected.skipped)개는 제외했습니다."
+            }
+        } else if second?.complete != true {
+            recoveryMessage = "현재 설정으로 백업을 다시 만들었습니다."
+        }
+        if primary != data { try data.write(to: current, options: .atomic) }
+        if mirror != data { try data.write(to: backup, options: .atomic) }
+        return selected.layout
     }
 
     func save(_ layout: Layout) throws {
-        try fm.createDirectory(at:root,withIntermediateDirectories:true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(layout)
-        if fm.fileExists(atPath:current.path) {
-            let old = try encoder.encode(read(current))
-            if old != data { try old.write(to:previous,options:.atomic) }
+        let data = try encode(layout)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let primary = try contents(current)
+        let mirror = try contents(backup)
+
+        // 실행 중 파일 손상이 감지될 경우 다음 실행의 복구 기회를 남김
+        if let primary {
+            guard let old = try inspect(primary), old.complete else { throw CocoaError(.fileReadCorruptFile) }
+            if let mirror, mirror != primary, try inspect(mirror)?.complete != true {
+                try preserve(mirror, from: backup)
+            }
+            if try encode(old.layout) != data {
+                if let prior = try contents(previous), try inspect(prior)?.complete != true {
+                    try preserve(prior, from: previous)
+                }
+                try primary.write(to: previous, options: .atomic)
+            }
+        } else if mirror != nil || hasPrevious {
+            throw CocoaError(.fileReadCorruptFile)
         }
-        if (try? Data(contentsOf:current)) != data { try data.write(to:current,options:.atomic) }
-        if (try? Data(contentsOf:backup)) != data { try data.write(to:backup,options:.atomic) }
+        if primary != data { try data.write(to: current, options: .atomic) }
+        if mirror != data { try data.write(to: backup, options: .atomic) }
     }
 }
