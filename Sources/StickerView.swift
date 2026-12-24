@@ -6,6 +6,23 @@ final class Sticker: NSImageView {
         didSet { window?.ignoresMouseEvents = locked }
     }
     let box = BoundingBoxView()
+    private var animationURL: URL?
+    private var maskTask: Task<Void, Never>?
+    private var mask: AnimationMask?
+
+    // 일부만 가려진 경우에만 여백을 확인하고 다음부터는 결과를 재사용한다.
+    func animationMask() -> AnimationMask? {
+        guard isAnimated, let animationURL else { return nil }
+        if maskTask == nil {
+            maskTask = Task(priority: .utility) { @MainActor [weak self] in
+                let result = await AnimationMaskReader.shared.read(animationURL)
+                guard !Task.isCancelled else { return }
+                self?.mask = result
+            }
+        }
+        return mask
+    }
+
     private var originalFile: URL?
     private var resizeTask: Task<Void, Never>?
     private var frames: WebPFrames?
@@ -153,6 +170,7 @@ final class Sticker: NSImageView {
 
     func configure(_ prepared: StickerImage, path: String) {
         animates = false
+        animationURL = URL(fileURLWithPath: path)
         switch prepared {
         case let .webP(frames, size, first, limit):
             currentIndex = first.index
@@ -279,6 +297,7 @@ final class Sticker: NSImageView {
         timer?.invalidate()
         timer = nil
         resizeTask?.cancel()
+        maskTask?.cancel()
         frames = nil
     }
 

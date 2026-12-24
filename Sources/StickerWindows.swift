@@ -128,15 +128,16 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
 
     private func updatePlayback(_ panel: NSPanel, windows: [WindowCoverage] = []) {
+        guard let sticker = panel.contentView as? Sticker else { return }
         let reason: String?
         if pausedFor.contains(Self.lock) { reason = "화면 잠금" }
         else if pausedFor.contains(NSWorkspace.sessionDidResignActiveNotification) { reason = "세션 비활성" }
         else if !pausedFor.isEmpty { reason = "절전" }
         else if !panel.isOnActiveSpace { reason = "다른 데스크톱" }
         else if !panel.isVisible || !panel.occlusionState.contains(.visible) { reason = "가려짐" }
-        else if WindowCoverage.covered(panel.windowNumber, in: windows) { reason = "가려짐" }
+        else if WindowCoverage.covered(panel.windowNumber, in: windows, mask: sticker.animationMask) { reason = "가려짐" }
         else { reason = nil }
-        (panel.contentView as? Sticker)?.setPlaybackPause(reason)
+        sticker.setPlaybackPause(reason)
     }
 
     // 모니터 연결 중 연달아 들어오는 알림은 마지막에 한 번만 처리

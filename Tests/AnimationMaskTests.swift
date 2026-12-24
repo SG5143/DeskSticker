@@ -39,3 +39,29 @@ struct AnimationMaskTests {
         }
     }
 }
+
+extension WindowTests {
+    @Test("투명 여백만 보이면 멈추고 그림이 드러나면 다시 재생한다", arguments: ["webp", "gif"])
+    @MainActor static func transparentMargin(_ ext: String) async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let file = try ext == "webp" ? StickerFactory.webP() : StickerFactory.gif(in: session.env.root)
+        let view = try session.add(file)
+        let panel = try #require(view.window)
+        let menu = session.menu()
+        menu.toggleDebug()
+        try await waitFor("재생 시작") { (view.meter?.fps ?? 0) > 0 }
+        let frame = CGRect(x: 0, y: 0, width: 216, height: 108)
+        let sticker = WindowCoverage(number: panel.windowNumber, bounds: frame, canCover: false)
+        let cover = WindowCoverage(number: -1, bounds: frame.offsetBy(dx: 0, dy: -6), canCover: true)
+        session.windows.windowSnapshot = { [cover, sticker] }
+        try await waitFor("투명 여백만 남으면 정지") { view.pauseReason == "가려짐" }
+        let items = try #require(menu.status.menu)
+        menu.menuNeedsUpdate(items)
+        #expect(items.items.contains { $0.title.contains("가려짐 0 FPS") })
+        let partial = WindowCoverage(number: -1, bounds: frame.offsetBy(dx: 0, dy: -60), canCover: true)
+        session.windows.windowSnapshot = { [partial, sticker] }
+        session.windows.refreshCoverage()
+        try await waitFor("그림이 보이면 재생") { view.pauseReason == nil && (view.meter?.fps ?? 0) > 0 }
+    }
+}
