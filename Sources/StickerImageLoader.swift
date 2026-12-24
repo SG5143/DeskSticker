@@ -68,8 +68,10 @@ actor StickerImageLoader {
         self.read = read
     }
 
-    func initialLayout(store: StickerStore, origin: CGPoint) throws -> Layout {
-        try store.loadInitialLayout(defaultOrigin: origin)
+    func initialLayout(root: URL, origin: CGPoint) throws -> (layout: Layout, message: String?) {
+        let store = StickerStore(root: root)
+        let layout = try store.loadInitialLayout(defaultOrigin: origin)
+        return (layout, store.recoveryMessage)
     }
 
     func resize(_ url: URL, limit: Int) throws -> CGImage {
@@ -82,7 +84,7 @@ actor StickerImageLoader {
         }
     }
 
-    func load(_ url: URL, archiveIn root: URL? = nil, maxPixel: Int = 312) throws -> (path: String, image: StickerImage) {
+    func load(_ url: URL, archiveIn root: URL? = nil, maxPixel: Int = 312) throws -> sending (path: String, image: StickerImage) {
         try autoreleasepool {
             let data = try read(url)
             let image = try StickerImage(data: data, maxPixel: maxPixel)

@@ -6,6 +6,7 @@ final class StickerManager: NSObject {
     private let router = MouseEventRouter()
     var needsRightClickAccess: Bool { router.needsPermission }
     var onMenuChange: (() -> Void)?
+    private(set) var recoveryMessage: String?
     private(set) var ready = false
     private(set) var restoring = false
     private(set) var imports = 0
@@ -29,8 +30,9 @@ final class StickerManager: NSObject {
 
     @MainActor func start() async throws {
         ready = false
-        let layout = try await loader.initialLayout(store: store, origin: windows.nextOrigin())
-        await apply(layout)
+        let restored = try await loader.initialLayout(root: store.root, origin: windows.nextOrigin())
+        recoveryMessage = restored.message
+        await apply(restored.layout)
     }
 
     @MainActor private func apply(_ layout: Layout) async {

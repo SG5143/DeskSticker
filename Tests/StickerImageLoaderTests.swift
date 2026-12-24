@@ -44,3 +44,20 @@ extension WindowTests {
         #expect(session.windows.entries.compactMap { $0.view }.count == 3)
     }
 }
+
+extension WindowTests {
+    @Test("백그라운드 복구 결과를 메뉴에 표시하고 다음 정상 실행 때 지운다")
+    @MainActor static func recoveryNotice() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let menu = session.menu()
+        try Data("broken".utf8).write(to: session.store.current)
+        try await session.manager.start()
+        #expect(session.manager.recoveryMessage != nil)
+        #expect(session.store.recoveryMessage == nil)
+        #expect(menu.status.menu?.item(withTitle: "설정 복구 결과 보기") != nil)
+        try await session.manager.start()
+        #expect(session.manager.recoveryMessage == nil)
+        #expect(menu.status.menu?.item(withTitle: "설정 복구 결과 보기") == nil)
+    }
+}

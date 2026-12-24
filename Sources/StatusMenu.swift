@@ -52,7 +52,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.action("고정 스티커 우클릭 허용하기", self, #selector(openAccessibility))
         }
 
-        if manager.store.recoveryMessage != nil {
+        if manager.recoveryMessage != nil {
             menu.action("설정 복구 결과 보기", self, #selector(showRecovery))
         }
 
@@ -107,7 +107,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func showRecovery() {
-        guard let message = manager.store.recoveryMessage else { return }
+        guard let message = manager.recoveryMessage else { return }
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = "손상된 설정 파일은 보관 폴더에서 확인할 수 있습니다."
