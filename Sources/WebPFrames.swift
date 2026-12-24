@@ -1,5 +1,6 @@
 import Cocoa
 import ImageIO
+import os
 
 // 요청 순서는 메인 스레드에서 관리하고, 같은 원본의 디코딩 작업은 겹치지 않게 실행
 final class WebPFrames: @unchecked Sendable {
@@ -21,10 +22,12 @@ final class WebPFrames: @unchecked Sendable {
     private let queue: OperationQueue
     @MainActor private weak var previous: Operation?
 
-    private static let cache: NSCache<NSString, Entry> = {
+    // 캐시를 읽고 쓸 때만 잠그고 디코딩은 각 작업 큐에서 진행한다.
+    private static let cacheLimit = 96 * 1024 * 1024
+    private static let cache = {
         let cache = NSCache<NSString, Entry>()
-        cache.totalCostLimit = 96 * 1024 * 1024
-        return cache
+        cache.totalCostLimit = cacheLimit
+        return OSAllocatedUnfairLock(uncheckedState: cache)
     }()
 
     private final class Entry: NSObject {
@@ -53,7 +56,8 @@ final class WebPFrames: @unchecked Sendable {
     private func clearCache() {
         guard cachedLimit > 0, count > 1 else { return }
         for index in 0..<count {
-            Self.cache.removeObject(forKey: key(index, cachedLimit) as NSString)
+            let name = key(index, cachedLimit)
+            Self.cache.withLock { $0.removeObject(forKey: name as NSString) }
         }
     }
 
@@ -85,9 +89,13 @@ final class WebPFrames: @unchecked Sendable {
         return nil
     }
 
+    private static func cachedFrame(_ key: String) -> Frame? {
+        cache.withLock { $0.object(forKey: key as NSString)?.frame }
+    }
+
     private func read(_ index: Int, maxPixel: Int) -> Frame? {
         let key = key(index, maxPixel)
-        if let entry = Self.cache.object(forKey: key as NSString) { return entry.frame }
+        if let frame = Self.cachedFrame(key) { return frame }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
@@ -105,8 +113,8 @@ final class WebPFrames: @unchecked Sendable {
             ?? info?[kCGImagePropertyWebPDelayTime] as? Double ?? 0.1
         let frame = Frame(index: index, pixels: pixels, delay: max(0.01, delay))
         let cost = pixels.bytesPerRow * pixels.height
-        if count > 1 && cost <= Self.cache.totalCostLimit {
-            Self.cache.setObject(Entry(frame), forKey: key as NSString, cost: cost)
+        if count > 1 && cost <= Self.cacheLimit {
+            Self.cache.withLock { $0.setObject(Entry(frame), forKey: key as NSString, cost: cost) }
         }
         return frame
     }
@@ -116,8 +124,8 @@ final class WebPFrames: @unchecked Sendable {
     func request(_ index: Int, maxPixel: Int, advancing: Bool = false,
                  completion: @escaping @MainActor @Sendable (Frame?) -> Void) {
         let key = key(index, maxPixel)
-        if let entry = Self.cache.object(forKey: key as NSString) {
-            DispatchQueue.main.async { completion(entry.frame) }
+        if let frame = Self.cachedFrame(key) {
+            DispatchQueue.main.async { completion(frame) }
             return
         }
         let job = BlockOperation { [weak self] in

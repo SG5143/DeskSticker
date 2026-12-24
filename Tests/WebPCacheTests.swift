@@ -57,3 +57,21 @@ import Testing
         #expect(widths == [312, 624, 156])
     }
 }
+
+extension WebPCacheTests {
+    @Test("여러 스티커의 캐시를 동시에 교체해도 요청한 크기를 유지한다")
+    func concurrentCacheChanges() async throws {
+        let sizes = [156, 312, 156, 624, 312, 156]
+        var firstWidths = [Int]()
+        var secondWidths = [Int]()
+        for size in sizes {
+            first.request(0, maxPixel: size) { firstWidths.append($0?.pixels.width ?? 0) }
+            second.request(0, maxPixel: size * 2) { secondWidths.append($0?.pixels.width ?? 0) }
+        }
+        try await waitFor("모든 프레임 처리") {
+            firstWidths.count == sizes.count && secondWidths.count == sizes.count
+        }
+        #expect(firstWidths.sorted() == sizes.sorted())
+        #expect(secondWidths.sorted() == sizes.map { $0 * 2 }.sorted())
+    }
+}
