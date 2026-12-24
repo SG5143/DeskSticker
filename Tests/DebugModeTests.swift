@@ -6,6 +6,35 @@ import Testing
 extension WindowTests {
     @Suite("디버그 모드")
     @MainActor struct DebugModeTests {
+        @Test("다음 프레임을 읽지 못하면 실패로 표시하고 실제 재생이 재개되면 해제한다")
+        func decodingFailure() async throws {
+            let session = try await StickerSession()
+            defer { session.close() }
+            let source = try StickerFactory.source()
+            let (frames, first) = try WebPFrames.prepare(source, maxPixel: 80) { source, index, options in
+                let limit = (options as NSDictionary)[kCGImageSourceThumbnailMaxPixelSize] as? Int ?? 0
+                guard index == 0 || limit >= 300 else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, index, options)
+            }
+            let record = Record(path: try StickerFactory.webP().path, rect: session.rect, locked: false)
+            let size = CGSize(width: 2048, height: 1024)
+            session.windows.insert(record, image: .webP(frames, size, first, 80))
+            let view = try #require(session.windows.entries.first?.view)
+            let panel = try #require(view.window)
+            try await waitFor("디코딩 중단") { view.decodingFailed }
+            let menu = session.menu()
+            menu.toggleDebug()
+            func shows(_ text: String) -> Bool {
+                menu.status.menu?.items.contains { $0.title.contains(text) } == true
+            }
+            #expect(shows("디코딩 실패 0 FPS"))
+            #expect(!shows("재생 중"))
+            panel.setContentSize(CGSize(width: 320, height: 160))
+            view.updateResolution()
+            try await waitFor("재생 표시 복구") { !view.decodingFailed && shows("재생 중") }
+            #expect(!shows("디코딩 실패"))
+        }
+
         @Test("가려진 WebP는 메뉴에 0 FPS로 표시된다")
         func hiddenFPS() async throws {
             let session = try await StickerSession()

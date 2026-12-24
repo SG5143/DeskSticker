@@ -16,6 +16,13 @@ final class FrameMeter {
         record()
     }
 
+    func reset() {
+        updates = 0
+        started = ProcessInfo.processInfo.systemUptime
+        fps = nil
+        lastGIFIndex = nil
+    }
+
     func sample() {
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = now - started
@@ -78,9 +85,18 @@ final class PlaybackDebug {
                 continue
             }
             if sample { meter.sample() }
-            let state = view.pauseReason.map { "🟡 \(entry.name) : \($0)" } ?? "🟢 \(entry.name) : 재생 중"
-            let rate = meter.fps.map { "\($0) FPS" } ?? "측정 중"
-            let title = "\(state) \(rate)"
+            let title: String
+            if let reason = view.pauseReason {
+                title = "🟡 \(entry.name) : \(reason) 0 FPS"
+            } else if view.decodingFailed {
+                title = "🔴 \(entry.name) : 디코딩 실패 0 FPS"
+            } else if let fps = meter.fps {
+                // 느린 애니메이션은 한 프레임이 1초보다 길 수 있다.
+                title = fps > 0 ? "🟢 \(entry.name) : 재생 중 \(fps) FPS"
+                    : "🟡 \(entry.name) : 프레임 대기 중 0 FPS"
+            } else {
+                title = "⚪️ \(entry.name) : 측정 중"
+            }
             if item.title != title { item.title = title }
         }
     }

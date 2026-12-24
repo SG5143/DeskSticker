@@ -16,6 +16,7 @@ final class Sticker: NSImageView {
     private var generation = 0
     var meter: FrameMeter?
     private(set) var isAnimated = false
+    private(set) var decodingFailed = false
     private(set) var pauseReason: String? = "가려짐"
     private var playbackActive: Bool { pauseReason == nil }
 
@@ -229,7 +230,9 @@ final class Sticker: NSImageView {
         frames?.request(index, maxPixel: pixelLimit, advancing: due > 0) { [weak self] frame in
             guard let self, self.frames != nil, self.generation == revision else { return }
             guard let frame else {
-                // 더 읽을 그림이 없으면 마지막 화면을 유지한다.
+                // 다음 그림을 찾지 못하면 마지막 화면과 실패 상태를 유지한다.
+                self.decodingFailed = true
+                self.meter?.reset()
                 self.pixelLimit = 0
                 return
             }
@@ -256,9 +259,13 @@ final class Sticker: NSImageView {
 
     private func present(_ frame: WebPFrames.Frame) {
         guard let frames, playbackActive || image == nil || frames.count == 1 else { return }
+        // 크기 변경으로 같은 그림을 다시 그린 경우는 재생으로 세지 않는다.
+        if frame.index != currentIndex {
+            decodingFailed = false
+            meter?.record()
+        }
         currentIndex = frame.index
         display(frame.pixels, size: bounds.size)
-        meter?.record()
         if frames.count > 1 && playbackActive {
             prepare((frame.index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
         }
