@@ -20,11 +20,13 @@ extension StickerStore {
             }
             layout = Layout(records: old, floating: prefs.bool(forKey: "floating"))
         }
+
         for (i, item) in layout.records.enumerated() where !item.path.hasPrefix(self.images.path + "/") {
             guard FileManager.default.isReadableFile(atPath: item.path) else { continue }
             let path = try self.archive(URL(fileURLWithPath: item.path))
-            layout.records[i] = Record(path: path, rect: item.rect, locked: item.locked)
+            layout.records[i] = Record(path: path, rect: item.rect, locked: item.locked, preferred: item.preferred)
         }
+
         try self.save(layout)
         return layout
     }

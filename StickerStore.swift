@@ -5,6 +5,12 @@ struct Record: Codable {
     let path: String
     var rect: CGRect
     var locked: Bool
+    var preferred: PreferredPlacement? = nil
+}
+
+struct PreferredPlacement: Codable {
+    let displayID: String?
+    let frame: CGRect
 }
 
 struct Layout: Codable {
@@ -64,8 +70,12 @@ final class StickerStore {
     }
 
     private func valid(_ record: Record) -> Bool {
-        let rect = record.rect
-        return record.path.hasPrefix("/") && rect.origin.x.isFinite && rect.origin.y.isFinite
+        guard record.path.hasPrefix("/"), validFrame(record.rect) else { return false }
+        return record.preferred.map { validFrame($0.frame) } ?? true
+    }
+
+    private func validFrame(_ rect: CGRect) -> Bool {
+        return rect.origin.x.isFinite && rect.origin.y.isFinite
             && rect.size.width > 0 && rect.size.height > 0
             && rect.size.width <= 8192 && rect.size.height <= 8192
     }

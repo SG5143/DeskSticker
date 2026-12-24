@@ -93,7 +93,7 @@ final class StickerManager: NSObject {
         else { return }
         do {
             let path = try store.archive(url)
-            let record = Record(path: path, rect: entry.record.rect, locked: entry.record.locked)
+            let record = Record(path: path, rect: entry.record.rect, locked: entry.record.locked, preferred: entry.record.preferred)
             try windows.insert(record, replacing: entry)
             changed()
         } catch { report(error) }
