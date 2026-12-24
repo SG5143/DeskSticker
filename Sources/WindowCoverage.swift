@@ -23,9 +23,11 @@ struct WindowCoverage {
     }
 
     // 앞에 있는 일반 창들이 스티커를 빈틈없이 덮었는지 확인한다.
-    static func covered(_ number: Int, in windows: [WindowCoverage]) -> Bool {
+    static func covered(_ number: Int, in windows: [WindowCoverage],
+                        mask: () -> AnimationMask? = { nil }) -> Bool {
         guard let index = windows.firstIndex(where: { $0.number == number }) else { return false }
-        var remaining = [windows[index].bounds]
+        let frame = windows[index].bounds
+        var remaining = [frame]
         for window in windows[..<index] where window.canCover {
             remaining = remaining.flatMap { area -> [CGRect] in
                 let overlap = area.intersection(window.bounds)
@@ -40,6 +42,7 @@ struct WindowCoverage {
             }
             if remaining.isEmpty { return true }
         }
-        return false
+        guard remaining != [frame], let mask = mask() else { return false }
+        return !remaining.contains { mask.intersects($0, in: frame) }
     }
 }
