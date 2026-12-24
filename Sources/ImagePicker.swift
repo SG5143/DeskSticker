@@ -1,6 +1,7 @@
 import Cocoa
 import UniformTypeIdentifiers
 
+@MainActor
 enum ImagePicker {
     static func choose(multiple: Bool) -> [URL] {
         let picker = NSOpenPanel()

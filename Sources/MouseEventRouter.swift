@@ -1,8 +1,9 @@
 import Cocoa
 
+@MainActor
 final class MouseEventRouter {
     private var panels: [NSPanel] = []
-    deinit { update([]) }
+    isolated deinit { update([]) }
     private var rightTap: CFMachPort?
     private var permissionTimer: Timer?
     private var click = LockedClick()
@@ -49,7 +50,7 @@ final class MouseEventRouter {
             return
         }
         if permissionTimer == nil {
-            let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            let timer = Timer.onMain(every: 3, repeats: true, mode: .default) { [weak self] in
                 guard let self else { return }
                 let previous = self.needsPermission
                 self.syncAccess()
@@ -80,13 +81,18 @@ final class MouseEventRouter {
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask,
             callback: { _, type, event, context in
+                // 이벤트는 아래에서 등록한 메인 실행 루프에서만 들어온다.
                 let owner = Unmanaged<MouseEventRouter>.fromOpaque(context!).takeUnretainedValue()
-                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    owner.click = LockedClick()
-                    if let tap = owner.rightTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                } else if owner.consume(type, at: event.unflippedLocation) {
-                    return nil
+                let point = event.unflippedLocation
+                let consumed = MainActor.assumeIsolated {
+                    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                        owner.click = LockedClick()
+                        if let tap = owner.rightTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                        return false
+                    }
+                    return owner.consume(type, at: point)
                 }
+                if consumed { return nil }
                 return Unmanaged.passUnretained(event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
             let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -112,6 +118,7 @@ final class MouseEventRouter {
 }
 
 // 우클릭 버튼을 눌렀다 떼면 메뉴를 한 번만 표시
+@MainActor
 struct LockedClick {
     private weak var target: Sticker?
     private var captured = false

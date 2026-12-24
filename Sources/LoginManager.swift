@@ -1,6 +1,7 @@
 import Cocoa
 import ServiceManagement
 
+@MainActor
 final class LoginManager: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let item = menu.items.first(where: { $0.action == #selector(toggleLogin) }) else { return }

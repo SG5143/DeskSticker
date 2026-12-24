@@ -1,6 +1,7 @@
 import Cocoa
 
 // 초당 실제로 바뀐 프레임 수 측정
+@MainActor
 final class FrameMeter {
     private var updates = 0
     private var started = ProcessInfo.processInfo.systemUptime
@@ -33,23 +34,23 @@ final class FrameMeter {
     }
 }
 
+@MainActor
 final class PlaybackDebug {
     private var timer: Timer?
     private var rows: [(StickerEntry, NSMenuItem)] = []
     var enabled: Bool { timer != nil }
 
-    deinit { stop() }
+    isolated deinit { stop() }
 
     func toggle() {
         if enabled {
             stop()
             return
         }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        let timer = Timer.onMain(every: 1, repeats: true) { [weak self] in
             self?.updateRows(sample: true)
         }
         self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func stop() {

@@ -8,6 +8,7 @@ extension NSMenu {
     }
 }
 
+@MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let debug = PlaybackDebug()
     private let login = LoginManager()

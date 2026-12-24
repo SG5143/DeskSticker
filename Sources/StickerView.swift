@@ -259,11 +259,10 @@ final class Sticker: NSImageView {
                 self.present(frame)
                 return
             }
-            let next = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
+            let next = Timer.onMain(every: remaining, repeats: false) { [weak self] in
                 self?.present(frame)
             }
             self.timer = next
-            RunLoop.main.add(next, forMode: .common)
         }
     }
 

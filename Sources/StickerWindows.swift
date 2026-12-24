@@ -1,6 +1,7 @@
 import Cocoa
 
 // 파일이 없어도 스티커 위치와 크기 유지
+@MainActor
 final class StickerEntry {
     private(set) var record: Record
     var unreadable = false
@@ -30,6 +31,7 @@ final class StickerEntry {
     }
 }
 
+@MainActor
 final class StickerWindows: NSObject, NSWindowDelegate {
     private(set) var entries: [StickerEntry] = []
     var floating = false {
@@ -68,7 +70,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         }
     }
 
-    deinit {
+    isolated deinit {
         coverageTimer?.invalidate()
         pendingPlacement?.invalidate()
         dragTimer?.invalidate()
@@ -108,12 +110,11 @@ final class StickerWindows: NSObject, NSWindowDelegate {
             return
         }
         guard coverageTimer == nil else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        let timer = Timer.onMain(every: 1, repeats: true) { [weak self] in
             self?.refreshCoverage()
         }
         timer.tolerance = 0.1
         coverageTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     func refreshCoverage() {
@@ -135,7 +136,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         else if !pausedFor.isEmpty { reason = "절전" }
         else if !panel.isOnActiveSpace { reason = "다른 데스크톱" }
         else if !panel.isVisible || !panel.occlusionState.contains(.visible) { reason = "가려짐" }
-        else if WindowCoverage.covered(panel.windowNumber, in: windows, mask: sticker.animationMask) { reason = "가려짐" }
+        else if WindowCoverage.covered(panel.windowNumber, in: windows, mask: { sticker.animationMask() }) { reason = "가려짐" }
         else { reason = nil }
         sticker.setPlaybackPause(reason)
     }
@@ -144,7 +145,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     @objc private func screenLayoutChanged() {
         dragTimer?.invalidate()
         pendingPlacement?.invalidate()
-        pendingPlacement = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+        pendingPlacement = Timer.onMain(every: 0.4, repeats: false, mode: .default) { [weak self] in
             guard let self else { return }
             self.pendingPlacement = nil
             self.fitToDisplays(self.connectedDisplays())
@@ -181,14 +182,13 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     func beginUserDrag(_ view: Sticker) {
         guard let start = view.window?.frame else { return }
         dragTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self, weak view] timer in
+        let timer = Timer.onMain(every: 0.1, repeats: true) { [weak self, weak view] in
             guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
-            timer.invalidate()
+            self?.dragTimer?.invalidate()
             guard let view, let end = view.window?.frame, end != start else { return }
             self?.rememberUserPlacement(view)
         }
         dragTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     func replace(with layout: Layout) {

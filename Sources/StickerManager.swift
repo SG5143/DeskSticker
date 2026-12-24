@@ -1,5 +1,6 @@
 import Cocoa
 
+@MainActor
 final class StickerManager: NSObject {
     let windows = StickerWindows()
     let store: StickerStore
@@ -28,14 +29,14 @@ final class StickerManager: NSObject {
         router.onRoutingChange = { [weak self] in self?.onMenuChange?() }
     }
 
-    @MainActor func start() async throws {
+    func start() async throws {
         ready = false
         let restored = try await loader.initialLayout(root: store.root, origin: windows.nextOrigin())
         recoveryMessage = restored.message
         await apply(restored.layout)
     }
 
-    @MainActor private func apply(_ layout: Layout) async {
+    private func apply(_ layout: Layout) async {
         restoring = true
         ready = false
         windows.replace(with: layout)
@@ -95,7 +96,7 @@ final class StickerManager: NSObject {
         Task { @MainActor in await importFiles(urls) }
     }
 
-    @MainActor func importFiles(_ urls: [URL], replacing entry: StickerEntry? = nil) async {
+    func importFiles(_ urls: [URL], replacing entry: StickerEntry? = nil) async {
         imports += 1
         onMenuChange?()
         defer {
@@ -151,7 +152,7 @@ final class StickerManager: NSObject {
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(store.root) }
     }
 
-    @objc @MainActor func cleanUnusedImages() {
+    @objc func cleanUnusedImages() {
         guard ready, !restoring, imports == 0, !cleaning else { return }
         cleaning = true
         onMenuChange?()

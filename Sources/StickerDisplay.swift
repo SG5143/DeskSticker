@@ -5,7 +5,7 @@ struct StickerDisplay {
     let frame: CGRect
     let visible: CGRect
 
-    static var connected: [StickerDisplay] {
+    @MainActor static var connected: [StickerDisplay] {
         NSScreen.screens.compactMap { screen in
             guard
                 let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
