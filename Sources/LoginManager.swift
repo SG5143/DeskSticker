@@ -6,7 +6,7 @@ final class LoginManager: NSObject, NSMenuDelegate {
         guard let item = menu.items.first(where: { $0.action == #selector(toggleLogin) }) else { return }
         let state = SMAppService.mainApp.status
         item.state = state == .enabled ? .on : .off
-        item.title = state == .requiresApproval ? "로그인 시 자동 실행 (승인 필요)…" : "로그인 시 자동 실행"
+        item.title = state == .requiresApproval ? "로그인 시 자동 실행 (승인 필요)" : "로그인 시 자동 실행"
     }
     @objc func toggleLogin() {
         let service = SMAppService.mainApp

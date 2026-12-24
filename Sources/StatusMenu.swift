@@ -27,18 +27,18 @@ final class StatusMenu: NSObject {
     private func refresh() {
         let menu = NSMenu()
         guard manager.ready else {
-            menu.addItem(withTitle: "설정 불러오는 중…", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "설정 불러오는 중", action: nil, keyEquivalent: "")
             menu.action("종료", self, #selector(quit))
             status.menu = menu
             return
         }
 
         if manager.restoring || manager.imports > 0 {
-            menu.addItem(withTitle: "스티커 불러오는 중…", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "스티커 불러오는 중", action: nil, keyEquivalent: "")
         }
 
         if manager.cleaning {
-            menu.addItem(withTitle: "보관 이미지 정리 중…", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "보관 이미지 정리 중", action: nil, keyEquivalent: "")
         } else {
             menu.action("스티커 추가하기", manager, #selector(StickerManager.openFile))
         }
@@ -53,14 +53,14 @@ final class StatusMenu: NSObject {
         }
 
         if manager.store.recoveryMessage != nil {
-            menu.action("설정 복구 결과 보기…", self, #selector(showRecovery))
+            menu.action("설정 복구 결과 보기", self, #selector(showRecovery))
         }
 
         if !manager.restoring, !manager.cleaning, manager.imports == 0 {
             if manager.store.hasPrevious {
-                menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
+                menu.action("직전 설정 복구", manager, #selector(StickerManager.restorePrevious))
             }
-            menu.action("사용하지 않는 이미지 정리…", manager, #selector(StickerManager.cleanUnusedImages))
+            menu.action("사용하지 않는 이미지 정리", manager, #selector(StickerManager.cleanUnusedImages))
         }
 
         for entry in manager.windows.entries where !manager.restoring && !manager.cleaning && entry.panel == nil {
@@ -69,8 +69,8 @@ final class StatusMenu: NSObject {
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
             item.toolTip = entry.record.path
             let choices = NSMenu(title: title)
-            choices.action("파일 다시 연결…", manager, #selector(StickerManager.reconnect(_:)))
-            choices.action("목록에서 삭제…", manager, #selector(StickerManager.confirmRemoval(_:)))
+            choices.action("파일 다시 연결", manager, #selector(StickerManager.reconnect(_:)))
+            choices.action("목록에서 삭제", manager, #selector(StickerManager.confirmRemoval(_:)))
             for choice in choices.items { choice.representedObject = entry }
             item.submenu = choices
         }
