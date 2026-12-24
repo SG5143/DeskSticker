@@ -2,7 +2,7 @@ import Cocoa
 
 // 파일이 없어도 스티커 위치와 크기 유지
 final class StickerEntry {
-    let record: Record
+    private(set) var record: Record
     let panel: NSPanel?
     init(_ record: Record, panel: NSPanel? = nil) {
         self.record = record
@@ -12,7 +12,13 @@ final class StickerEntry {
     var name: String { URL(fileURLWithPath: record.path).deletingPathExtension().lastPathComponent }
     var snapshot: Record {
         guard let panel, let view else { return record }
-        return Record(path: record.path, rect: panel.frame, locked: view.locked)
+        return Record(path: record.path, rect: panel.frame, locked: view.locked, preferred: record.preferred)
+    }
+
+    func rememberPosition(on displays: [StickerDisplay]) {
+        guard let panel, !displays.isEmpty else { return }
+        record.rect = panel.frame
+        record.preferred = .capture(panel.frame, on: displays)
     }
 
     func close() {
@@ -30,7 +36,9 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
     weak var owner: StickerManager?
     var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: floating) }
-    private var pendingSave: Timer?
+    var connectedDisplays: () -> [StickerDisplay] = { StickerDisplay.connected }
+    private var dragTimer: Timer?
+    private var pendingPlacement: Timer?
 
     private var pausedFor = Set<Notification.Name>()
     private static let lock = Notification.Name("com.apple.screenIsLocked")
@@ -38,6 +46,9 @@ final class StickerWindows: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screenLayoutChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let center = NSWorkspace.shared.notificationCenter
         for name in [
             NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
@@ -55,12 +66,19 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
 
     deinit {
+        pendingPlacement?.invalidate()
+        dragTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
     }
 
     // 화면 잠금과 절전이 모두 풀려야 재생
     @objc func environmentChanged(_ notification: Notification) {
+        if notification.name == NSWorkspace.screensDidWakeNotification
+            || notification.name == NSWorkspace.didWakeNotification {
+            screenLayoutChanged()
+        }
         switch notification.name {
         case NSWorkspace.didWakeNotification: pausedFor.remove(NSWorkspace.willSleepNotification)
         case NSWorkspace.screensDidWakeNotification: pausedFor.remove(NSWorkspace.screensDidSleepNotification)
@@ -90,15 +108,59 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         (panel.contentView as? Sticker)?.setPlaybackPause(reason)
     }
 
-    func windowDidMove(_ notification: Notification) {
-        pendingSave?.invalidate()
-        pendingSave = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
-            self?.owner?.save()
+    // 모니터 연결 중 연달아 들어오는 알림은 마지막에 한 번만 처리
+    @objc private func screenLayoutChanged() {
+        dragTimer?.invalidate()
+        pendingPlacement?.invalidate()
+        pendingPlacement = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.pendingPlacement = nil
+            self.fitToDisplays(self.connectedDisplays())
         }
     }
 
+    func fitToDisplays(_ displays: [StickerDisplay]) {
+        guard !displays.isEmpty else { return }
+        let targets = entries.compactMap { entry -> (NSPanel, CGRect, [CGRect])? in
+            guard let panel = entry.panel, let preferred = entry.record.preferred else { return nil }
+            let target = preferred.target(on: displays, fallback: entry.record.rect)
+            return (panel, target.frame, target.areas)
+        }
+        var occupied = targets.compactMap { _, frame, areas in
+            areas.contains { $0.contains(frame) } ? frame : nil
+        }
+        for (panel, target, areas) in targets {
+            let frame = StickerPlacement.adjusted(target, screens: areas, occupied: occupied)
+            if frame != panel.frame { panel.setFrame(frame, display: true) }
+            if frame != target { occupied.append(panel.frame) }
+            (panel.contentView as? Sticker)?.updateResolution()
+            updatePlayback(panel)
+        }
+        if !targets.isEmpty { owner?.save() }
+    }
+
+    // macOS가 자동으로 옮긴 창은 원래 위치를 바꾸지 않음
+    func rememberUserPlacement(_ view: Sticker) {
+        guard let entry = entries.first(where: { $0.view === view }) else { return }
+        entry.rememberPosition(on: connectedDisplays())
+        owner?.save()
+    }
+
+    func beginUserDrag(_ view: Sticker) {
+        guard let start = view.window?.frame else { return }
+        dragTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self, weak view] timer in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            timer.invalidate()
+            guard let view, let end = view.window?.frame, end != start else { return }
+            self?.rememberUserPlacement(view)
+        }
+        dragTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     func replace(with layout: Layout) {
-        pendingSave?.invalidate()
+        dragTimer?.invalidate()
         entries.forEach { $0.close() }
         entries.removeAll()
         floating = layout.floating
@@ -158,9 +220,14 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         rect.size = CGSize(
             width: max(1, sticker.originalSize.width * factor),
             height: max(1, sticker.originalSize.height * factor))
-        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(rect) }) {
-            rect.origin = nextOrigin()
+        let displays = connectedDisplays()
+        var saved = record
+        saved.preferred = record.preferred ?? .capture(rect, on: displays)
+        if let target = saved.preferred?.target(on: displays, fallback: rect) {
+            rect = StickerPlacement.adjusted(target.frame, screens: target.areas,
+                                             occupied: entries.compactMap { $0.panel?.frame })
         }
+        saved.rect = rect
         let panel = NSPanel(
             contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
@@ -183,7 +250,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         sticker.updateResolution()
         panel.orderFrontRegardless()
         updatePlayback(panel)
-        return StickerEntry(record, panel: panel)
+        return StickerEntry(saved, panel: panel)
     }
 
 }

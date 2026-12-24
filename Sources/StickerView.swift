@@ -116,6 +116,7 @@ final class Sticker: NSImageView {
             return
         }
         finishEditing()
+        owner?.windows.beginUserDrag(self)
         window.performDrag(with: event)
     }
 
@@ -145,7 +146,7 @@ final class Sticker: NSImageView {
         if corner != nil {
             corner = nil
             updateResolution()
-            owner?.changed()
+            if window?.frame != initial { owner?.windows.rememberUserPlacement(self) }
         }
     }
 
