@@ -9,7 +9,7 @@ let package = Package(
         .executableTarget(
             name: "DeskSticker",
             path: ".",
-            exclude: ["Tests", "Info.plist", "build.sh", "test.sh", "DeskSticker.app", "docs"].filter {
+            exclude: ["Tests", "Info.plist", "build.sh", "test.sh", "DeskSticker.app", "docs", "AGENTS.md"].filter {
                 FileManager.default.fileExists(atPath: $0)
             },
             sources: ["main.swift", "StickerStore.swift", "Sources"]
