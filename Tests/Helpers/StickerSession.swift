@@ -12,8 +12,8 @@ final class StickerSession {
     // SwiftPM에서도 창 가림과 GIF 재생 이벤트를 받도록 앱 실행 루프를 한 번 시작
     private static let launch: Void = {
         _ = NSApplication.shared
-        _ = Timer.scheduledTimer(withTimeInterval: 0.001, repeats: false) { _ in
-            MainActor.assumeIsolated { NSApp.run() }
+        _ = Timer.onMain(every: 0.001, repeats: false, mode: .default) {
+            NSApp.run()
         }
     }()
     let env: TestEnvironment

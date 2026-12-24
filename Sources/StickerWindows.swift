@@ -41,9 +41,19 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: floating) }
     var connectedDisplays: () -> [StickerDisplay] = { StickerDisplay.connected }
     var windowSnapshot = WindowCoverage.snapshot
-    private var coverageTimer: Timer?
-    private var dragTimer: Timer?
-    private var pendingPlacement: Timer?
+    // 창 관리 객체가 다른 스레드에서 해제돼도 타이머는 메인에서 정리한다.
+    @MainActor private final class WindowTimers {
+        var coverage: Timer?
+        var drag: Timer?
+        var placement: Timer?
+
+        isolated deinit {
+            coverage?.invalidate()
+            drag?.invalidate()
+            placement?.invalidate()
+        }
+    }
+    private let timers = WindowTimers()
 
     private var pausedFor = Set<Notification.Name>()
     private static let lock = Notification.Name("com.apple.screenIsLocked")
@@ -70,10 +80,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         }
     }
 
-    isolated deinit {
-        coverageTimer?.invalidate()
-        pendingPlacement?.invalidate()
-        dragTimer?.invalidate()
+    deinit {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
@@ -105,16 +112,16 @@ final class StickerWindows: NSObject, NSWindowDelegate {
 
     private func monitorCoverage() {
         guard entries.contains(where: { $0.view?.isAnimated == true }) else {
-            coverageTimer?.invalidate()
-            coverageTimer = nil
+            timers.coverage?.invalidate()
+            timers.coverage = nil
             return
         }
-        guard coverageTimer == nil else { return }
+        guard timers.coverage == nil else { return }
         let timer = Timer.onMain(every: 1, repeats: true) { [weak self] in
             self?.refreshCoverage()
         }
         timer.tolerance = 0.1
-        coverageTimer = timer
+        timers.coverage = timer
     }
 
     func refreshCoverage() {
@@ -143,11 +150,11 @@ final class StickerWindows: NSObject, NSWindowDelegate {
 
     // 모니터 연결 중 연달아 들어오는 알림은 마지막에 한 번만 처리
     @objc private func screenLayoutChanged() {
-        dragTimer?.invalidate()
-        pendingPlacement?.invalidate()
-        pendingPlacement = Timer.onMain(every: 0.4, repeats: false, mode: .default) { [weak self] in
+        timers.drag?.invalidate()
+        timers.placement?.invalidate()
+        timers.placement = Timer.onMain(every: 0.4, repeats: false, mode: .default) { [weak self] in
             guard let self else { return }
-            self.pendingPlacement = nil
+            self.timers.placement = nil
             self.fitToDisplays(self.connectedDisplays())
         }
     }
@@ -181,18 +188,18 @@ final class StickerWindows: NSObject, NSWindowDelegate {
 
     func beginUserDrag(_ view: Sticker) {
         guard let start = view.window?.frame else { return }
-        dragTimer?.invalidate()
+        timers.drag?.invalidate()
         let timer = Timer.onMain(every: 0.1, repeats: true) { [weak self, weak view] in
             guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
-            self?.dragTimer?.invalidate()
+            self?.timers.drag?.invalidate()
             guard let view, let end = view.window?.frame, end != start else { return }
             self?.rememberUserPlacement(view)
         }
-        dragTimer = timer
+        timers.drag = timer
     }
 
     func replace(with layout: Layout) {
-        dragTimer?.invalidate()
+        timers.drag?.invalidate()
         entries.forEach { $0.close() }
         entries.removeAll()
         monitorCoverage()
