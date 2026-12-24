@@ -38,6 +38,8 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     weak var owner: StickerManager?
     var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: floating) }
     var connectedDisplays: () -> [StickerDisplay] = { StickerDisplay.connected }
+    var windowSnapshot = WindowCoverage.snapshot
+    private var coverageTimer: Timer?
     private var dragTimer: Timer?
     private var pendingPlacement: Timer?
 
@@ -67,6 +69,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
 
     deinit {
+        coverageTimer?.invalidate()
         pendingPlacement?.invalidate()
         dragTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
@@ -98,13 +101,40 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         if let panel = notification.object as? NSPanel { updatePlayback(panel) }
     }
 
-    private func updatePlayback(_ panel: NSPanel) {
+    private func monitorCoverage() {
+        guard entries.contains(where: { $0.view?.isAnimated == true }) else {
+            coverageTimer?.invalidate()
+            coverageTimer = nil
+            return
+        }
+        guard coverageTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            self?.refreshCoverage()
+        }
+        timer.tolerance = 0.1
+        coverageTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func refreshCoverage() {
+        guard pausedFor.isEmpty else { return }
+        let panels = entries.filter { $0.view?.isAnimated == true }.compactMap { $0.panel }
+        guard !panels.isEmpty else { return }
+        // macOS가 보인다고 판단한 창만 추가로 확인한다.
+        let list = panels.contains { $0.occlusionState.contains(.visible) } ? windowSnapshot() : []
+        for panel in panels {
+            updatePlayback(panel, windows: list)
+        }
+    }
+
+    private func updatePlayback(_ panel: NSPanel, windows: [WindowCoverage] = []) {
         let reason: String?
         if pausedFor.contains(Self.lock) { reason = "화면 잠금" }
         else if pausedFor.contains(NSWorkspace.sessionDidResignActiveNotification) { reason = "세션 비활성" }
         else if !pausedFor.isEmpty { reason = "절전" }
         else if !panel.isOnActiveSpace { reason = "다른 데스크톱" }
         else if !panel.isVisible || !panel.occlusionState.contains(.visible) { reason = "가려짐" }
+        else if WindowCoverage.covered(panel.windowNumber, in: windows) { reason = "가려짐" }
         else { reason = nil }
         (panel.contentView as? Sticker)?.setPlaybackPause(reason)
     }
@@ -164,6 +194,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         dragTimer?.invalidate()
         entries.forEach { $0.close() }
         entries.removeAll()
+        monitorCoverage()
         floating = layout.floating
         for record in layout.records {
             entries.append(StickerEntry(record))
@@ -179,11 +210,13 @@ final class StickerWindows: NSObject, NSWindowDelegate {
             let entry = makeWindow(record, image: image)
             entries.append(entry)
         }
+        monitorCoverage()
     }
 
     func remove(_ sticker: Sticker) {
         guard let i = entries.firstIndex(where: { $0.view === sticker }) else { return }
         entries.remove(at: i).close()
+        monitorCoverage()
     }
 
     func removeMissing(_ entry: StickerEntry) {

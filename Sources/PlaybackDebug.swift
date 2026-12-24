@@ -74,7 +74,7 @@ final class PlaybackDebug {
         updateRows(sample: false)
     }
 
-    private func updateRows(sample: Bool) {
+    func updateRows(sample: Bool) {
         for (entry, item) in rows {
             guard let view = entry.view else {
                 item.title = "⚠️ \(entry.name) : 미확인"
