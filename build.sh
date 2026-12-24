@@ -1,10 +1,17 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+
+# Swift 버전과 최소 macOS 버전은 Package.swift에서 관리한다.
+swift build -c release --product DeskSticker
+bin_dir=$(swift build -c release --show-bin-path)
+
 app=DeskSticker.app/Contents
 mkdir -p "$app/MacOS"
 cp Info.plist "$app/"
-swiftc -module-cache-path "$TMPDIR/DeskStickerModules" main.swift StickerStore.swift Sources/*.swift -o "$app/MacOS/DeskSticker"
+# 실행 중인 파일을 직접 덮어쓰지 않고 새 파일로 교체한다.
+install -m 755 "$bin_dir/DeskSticker" "$app/MacOS/DeskSticker.new"
+mv -f "$app/MacOS/DeskSticker.new" "$app/MacOS/DeskSticker"
 codesign --force --sign - DeskSticker.app
 codesign --verify DeskSticker.app
 
