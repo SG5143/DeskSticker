@@ -42,9 +42,15 @@ final class StickerManager: NSObject {
         refresh()
         for entry in windows.entries {
             let url = URL(fileURLWithPath: entry.record.path)
-            guard let loaded = try? await loader.load(url, maxPixel: pixelLimit(for: entry.record)) else { continue }
-            windows.insert(entry.record, image: loaded.image, replacing: entry)
-            router.update(windows.entries.compactMap { $0.panel })
+            do {
+                let loaded = try await loader.load(url, maxPixel: pixelLimit(for: entry.record))
+                windows.insert(entry.record, image: loaded.image, replacing: entry)
+                router.update(windows.entries.compactMap { $0.panel })
+            } catch CocoaError.fileReadNoSuchFile {
+                continue
+            } catch {
+                entry.unreadable = true
+            }
         }
         restoring = false
         refresh()

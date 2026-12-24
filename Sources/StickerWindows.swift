@@ -3,6 +3,7 @@ import Cocoa
 // 파일이 없어도 스티커 위치와 크기 유지
 final class StickerEntry {
     private(set) var record: Record
+    var unreadable = false
     let panel: NSPanel?
     init(_ record: Record, panel: NSPanel? = nil) {
         self.record = record

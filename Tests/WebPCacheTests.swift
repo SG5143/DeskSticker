@@ -33,13 +33,13 @@ import Testing
     @Test("디코딩이 밀려도 다른 스티커의 캐시를 바로 사용한다")
     func cacheHit() async throws {
         var widths = [Int]()
-        second.request(2, maxPixel: 312) { widths.append($0.pixels.width) }
+        second.request(2, maxPixel: 312) { widths.append($0?.pixels.width ?? 0) }
         try await waitFor("캐시 준비") { widths.count == 1 }
         widths.removeAll()
         queue.isSuspended = true
         defer { queue.isSuspended = false }
-        first.request(0, maxPixel: 624) { widths.append($0.pixels.width) }
-        second.request(2, maxPixel: 312) { widths.append($0.pixels.width) }
+        first.request(0, maxPixel: 624) { widths.append($0?.pixels.width ?? 0) }
+        second.request(2, maxPixel: 312) { widths.append($0?.pixels.width ?? 0) }
         try await waitFor("캐시된 프레임 표시") { !widths.isEmpty }
         #expect(widths == [312])
         queue.isSuspended = false
@@ -51,7 +51,7 @@ import Testing
     func resolution() async throws {
         var widths = [Int]()
         for (index, width) in [312, 624, 156].enumerated() {
-            first.request(0, maxPixel: width) { widths.append($0.pixels.width) }
+            first.request(0, maxPixel: width) { widths.append($0?.pixels.width ?? 0) }
             try await waitFor("해상도 변경") { widths.count > index }
         }
         #expect(widths == [312, 624, 156])

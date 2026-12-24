@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum StickerImage {
-    case webP(WebPFrames, CGSize)
+    case webP(WebPFrames, CGSize, WebPFrames.Frame, Int)
     case still(CGImage, CGSize, Int)
     case standard(NSImage, animated: Bool)
 
@@ -20,7 +20,9 @@ enum StickerImage {
                 let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0
             else { throw CocoaError(.fileReadCorruptFile) }
             if type == UTType.webP.identifier {
-                self = .webP(WebPFrames(source), CGSize(width: w, height: h))
+                let limit = min(maxPixel, max(w, h))
+                let (frames, first) = try WebPFrames.prepare(source, maxPixel: limit)
+                self = .webP(frames, CGSize(width: w, height: h), first, limit)
                 return
             }
             let png = props[kCGImagePropertyPNGDictionary] as? [CFString: Any]

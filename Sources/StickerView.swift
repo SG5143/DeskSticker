@@ -153,7 +153,10 @@ final class Sticker: NSImageView {
     func configure(_ prepared: StickerImage, path: String) {
         animates = false
         switch prepared {
-        case let .webP(frames, size):
+        case let .webP(frames, size, first, limit):
+            currentIndex = first.index
+            pixelLimit = limit
+            display(first.pixels, size: size)
             self.frames = frames
             originalSize = size
             isAnimated = frames.count > 1
@@ -197,7 +200,7 @@ final class Sticker: NSImageView {
     // 크기 조절이 끝나면 새 크기에 맞춰 이미지 처리
     func updateResolution() {
         guard let window, !bounds.isEmpty else { return }
-        guard originalFile != nil || (frames != nil && (playbackActive || image == nil)) else { return }
+        guard originalFile != nil || frames?.count == 1 || (frames != nil && playbackActive) else { return }
         let requested = ceil(max(bounds.width, bounds.height) * window.backingScaleFactor)
         let limit = Int(min(requested, max(originalSize.width, originalSize.height)))
         guard limit > 0, limit != pixelLimit else { return }
@@ -223,15 +226,20 @@ final class Sticker: NSImageView {
     // 스티커마다 다음 프레임 하나만 미리 준비
     private func prepare(_ index: Int, due: TimeInterval) {
         let revision = generation
-        frames?.request(index, maxPixel: pixelLimit) { [weak self] frame in
+        frames?.request(index, maxPixel: pixelLimit, advancing: due > 0) { [weak self] frame in
             guard let self, self.frames != nil, self.generation == revision else { return }
+            guard let frame else {
+                // 더 읽을 그림이 없으면 마지막 화면을 유지한다.
+                self.pixelLimit = 0
+                return
+            }
             let remaining = due - ProcessInfo.processInfo.systemUptime
             if remaining <= 0 {
-                self.present(frame, index)
+                self.present(frame)
                 return
             }
             let next = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
-                self?.present(frame, index)
+                self?.present(frame)
             }
             self.timer = next
             RunLoop.main.add(next, forMode: .common)
@@ -246,13 +254,13 @@ final class Sticker: NSImageView {
         image = result
     }
 
-    private func present(_ frame: WebPFrames.Frame, _ index: Int) {
+    private func present(_ frame: WebPFrames.Frame) {
         guard let frames, playbackActive || image == nil || frames.count == 1 else { return }
-        currentIndex = index
+        currentIndex = frame.index
         display(frame.pixels, size: bounds.size)
         meter?.record()
         if frames.count > 1 && playbackActive {
-            prepare((index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
+            prepare((frame.index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
         }
     }
 

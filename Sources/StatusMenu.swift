@@ -57,7 +57,8 @@ final class StatusMenu: NSObject {
         }
 
         for entry in manager.windows.entries where !manager.restoring && entry.panel == nil {
-            let title = "파일 없음 · \(entry.name)"
+            let reason = entry.unreadable ? "파일 읽기 실패" : "파일 없음"
+            let title = "\(reason) · \(entry.name)"
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
             item.toolTip = entry.record.path
             let choices = NSMenu(title: title)
