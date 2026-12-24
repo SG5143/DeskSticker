@@ -181,7 +181,12 @@ final class StickerStore {
         return selected.layout
     }
 
-    func save(_ layout: Layout) throws {
+    enum SaveReason {
+        case userChange
+        case automatic
+    }
+
+    func save(_ layout: Layout, reason: SaveReason = .userChange) throws {
         let data = try encode(layout)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let primary = try contents(current)
@@ -193,7 +198,8 @@ final class StickerStore {
             if let mirror, mirror != primary, try inspect(mirror)?.complete != true {
                 try preserve(mirror, from: backup)
             }
-            if try encode(old.layout) != data {
+            // 자동 저장은 사용자가 되돌릴 직전 설정을 그대로 둔다.
+            if reason == .userChange, try encode(old.layout) != data {
                 if let prior = try contents(previous), try inspect(prior)?.complete != true {
                     try preserve(prior, from: previous)
                 }

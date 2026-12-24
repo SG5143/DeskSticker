@@ -134,6 +134,39 @@ extension WindowTests {
             #expect(panel.ignoresMouseEvents)
         }
 
+        @Test("삭제 후 모니터를 분리하고 앱을 다시 켜도 삭제 전 설정을 복구할 수 있다")
+        func preserveDeletionHistory() async throws {
+            defer { session.close() }
+            let kept = try session.add()
+            let removed = try session.add()
+            let store = session.store
+            let before = try Data(contentsOf: store.current)
+            session.manager.remove(removed)
+
+            session.windows.fitToDisplays([laptop])
+            let moved = try #require(kept.window?.frame)
+            #expect(laptop.visible.contains(moved))
+            for file in [store.current, store.backup] {
+                let saved = try store.read(file)
+                #expect(saved.records.count == 1)
+                #expect(saved.records.first?.rect == moved)
+            }
+            #expect(try Data(contentsOf: store.previous) == before)
+
+            session.manager.save(reason: .automatic)
+            let remaining = [laptop]
+            session.windows.connectedDisplays = { remaining }
+            try await session.manager.start()
+            session.windows.fitToDisplays([external, laptop])
+            #expect(try Data(contentsOf: store.previous) == before)
+            let restored = try store.read(store.previous)
+            #expect(restored.records.count == 2)
+
+            let reconnected = try Data(contentsOf: store.current)
+            session.manager.toggleLevel()
+            #expect(try Data(contentsOf: store.previous) == reconnected)
+        }
+
         @Test("분리한 상태로 앱을 다시 시작해도 원래 모니터를 기억한다")
         func restart() async throws {
             defer { session.close() }

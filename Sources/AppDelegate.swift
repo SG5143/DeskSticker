@@ -12,5 +12,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { manager.save() }
+    func applicationWillTerminate(_ notification: Notification) { manager.save(reason: .automatic) }
 }

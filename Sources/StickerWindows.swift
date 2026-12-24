@@ -137,7 +137,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
             (panel.contentView as? Sticker)?.updateResolution()
             updatePlayback(panel)
         }
-        if !targets.isEmpty { owner?.save() }
+        if !targets.isEmpty { owner?.save(reason: .automatic) }
     }
 
     // macOS가 자동으로 옮긴 창은 원래 위치를 바꾸지 않음

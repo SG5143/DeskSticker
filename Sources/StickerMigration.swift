@@ -27,7 +27,7 @@ extension StickerStore {
             layout.records[i] = Record(path: path, rect: item.rect, locked: item.locked, preferred: item.preferred)
         }
 
-        try self.save(layout)
+        try self.save(layout, reason: .automatic)
         return layout
     }
 }

@@ -66,11 +66,11 @@ final class StickerManager: NSObject {
         refresh()
     }
 
-    func save() {
+    func save(reason: StickerStore.SaveReason = .userChange) {
         guard ready else { return }
         do {
             let hadPrevious = store.hasPrevious
-            try store.save(windows.layout)
+            try store.save(windows.layout, reason: reason)
             if !hadPrevious && store.hasPrevious { onMenuChange?() }
         } catch { report(error) }
     }

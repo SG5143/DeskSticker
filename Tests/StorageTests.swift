@@ -33,6 +33,17 @@ struct StorageTests {
         #expect(try store.read(store.previous).records.isEmpty)
     }
 
+    @Test("직전 설정이 없으면 자동 저장으로 새로 만들지 않는다")
+    func automaticSave() throws {
+        let store = env.store
+        try store.save(env.layout)
+        var moved = env.layout
+        moved.records[0].rect.origin.x += 50
+        try store.save(moved, reason: .automatic)
+        #expect(!store.hasPrevious)
+        #expect(try store.read(store.backup).records.first?.rect == moved.records[0].rect)
+    }
+
     @Test("크기가 잘못된 설정은 저장하지 않는다")
     func invalidSize() throws {
         let store = env.store
