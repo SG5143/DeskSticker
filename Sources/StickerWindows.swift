@@ -212,7 +212,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
 
     private func makeWindow(_ record: Record, image: StickerImage) -> StickerEntry {
         let sticker = Sticker()
-        sticker.configure(image)
+        sticker.configure(image, path: record.path)
         var rect = record.rect
         let longest = max(rect.width, rect.height)
         let factor =

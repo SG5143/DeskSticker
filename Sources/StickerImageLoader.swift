@@ -4,20 +4,35 @@ import UniformTypeIdentifiers
 
 enum StickerImage {
     case webP(WebPFrames, CGSize)
+    case still(CGImage, CGSize, Int)
     case standard(NSImage, animated: Bool)
 
-    init(data: Data) throws {
+    init(data: Data, maxPixel: Int = 312) throws {
         if let source = CGImageSourceCreateWithData(
             data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-            CGImageSourceGetType(source) as String? == UTType.webP.identifier
+            let type = CGImageSourceGetType(source) as String?,
+            type == UTType.webP.identifier || (CGImageSourceGetCount(source) == 1
+                && type != UTType.pdf.identifier && type != UTType.svg.identifier)
         {
             guard CGImageSourceGetCount(source) > 0,
                 let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                 let w = props[kCGImagePropertyPixelWidth] as? Int,
                 let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0
             else { throw CocoaError(.fileReadCorruptFile) }
-            self = .webP(WebPFrames(source), CGSize(width: w, height: h))
-            return
+            if type == UTType.webP.identifier {
+                self = .webP(WebPFrames(source), CGSize(width: w, height: h))
+                return
+            }
+            let png = props[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+            if png?[kCGImagePropertyAPNGLoopCount] == nil {
+                let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+                let size = (5...8).contains(orientation)
+                    ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+                let limit = min(maxPixel, max(w, h))
+                let pixels = try Self.thumbnail(source, limit: limit)
+                self = .still(pixels, size, limit)
+                return
+            }
         }
         guard let image = NSImage(data: data), image.isValid else {
             throw CocoaError(.fileReadCorruptFile)
@@ -28,6 +43,18 @@ enum StickerImage {
         self = .standard(image, animated: animated)
     }
 
+    static func thumbnail(_ source: CGImageSource, limit: Int) throws -> CGImage {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: false,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return image
+    }
 }
 
 // 큰 파일이 한꺼번에 메모리에 올라오지 않도록 하나씩 읽는다.
@@ -43,10 +70,20 @@ actor StickerImageLoader {
         try store.loadInitialLayout(defaultOrigin: origin)
     }
 
-    func load(_ url: URL, archiveIn root: URL? = nil) throws -> (path: String, image: StickerImage) {
+    func resize(_ url: URL, limit: Int) throws -> CGImage {
+        try Task.checkCancellation()
+        return try autoreleasepool {
+            guard let source = CGImageSourceCreateWithURL(
+                url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            return try StickerImage.thumbnail(source, limit: limit)
+        }
+    }
+
+    func load(_ url: URL, archiveIn root: URL? = nil, maxPixel: Int = 312) throws -> (path: String, image: StickerImage) {
         try autoreleasepool {
             let data = try read(url)
-            let image = try StickerImage(data: data)
+            let image = try StickerImage(data: data, maxPixel: maxPixel)
             let path = try root.map { try StickerStore(root: $0).archive(url, data: data) }
             return (path ?? url.path, image)
         }

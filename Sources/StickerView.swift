@@ -6,6 +6,8 @@ final class Sticker: NSImageView {
         didSet { window?.ignoresMouseEvents = locked }
     }
     let box = BoundingBoxView()
+    private var originalFile: URL?
+    private var resizeTask: Task<Void, Never>?
     private var frames: WebPFrames?
     private var timer: Timer?
     private(set) var originalSize = CGSize.zero
@@ -148,13 +150,18 @@ final class Sticker: NSImageView {
         }
     }
 
-    func configure(_ prepared: StickerImage) {
+    func configure(_ prepared: StickerImage, path: String) {
         animates = false
         switch prepared {
         case let .webP(frames, size):
             self.frames = frames
             originalSize = size
             isAnimated = frames.count > 1
+        case let .still(pixels, size, limit):
+            originalFile = URL(fileURLWithPath: path)
+            originalSize = size
+            pixelLimit = limit
+            display(pixels, size: CGSize(width: pixels.width, height: pixels.height))
         case let .standard(image, animated):
             originalSize = image.size
             isAnimated = animated
@@ -190,11 +197,23 @@ final class Sticker: NSImageView {
     // 크기 조절이 끝나면 새 크기에 맞춰 이미지 처리
     func updateResolution() {
         guard let window, !bounds.isEmpty else { return }
-        guard frames != nil, playbackActive || image == nil else { return }
+        guard originalFile != nil || (frames != nil && (playbackActive || image == nil)) else { return }
         let requested = ceil(max(bounds.width, bounds.height) * window.backingScaleFactor)
         let limit = Int(min(requested, max(originalSize.width, originalSize.height)))
         guard limit > 0, limit != pixelLimit else { return }
         pixelLimit = limit
+        if let originalFile {
+            resizeTask?.cancel()
+            resizeTask = Task { @MainActor [weak self] in
+                let pixels = try? await StickerImageLoader.shared.resize(originalFile, limit: limit)
+                guard !Task.isCancelled, let self else { return }
+
+                // 새 이미지가 준비될 때까지 기존 이미지를 유지한다.
+                guard let pixels else { self.pixelLimit = 0; return }
+                self.display(pixels, size: self.bounds.size)
+            }
+            return
+        }
         generation += 1
         timer?.invalidate()
         timer = nil
@@ -244,6 +263,7 @@ final class Sticker: NSImageView {
         generation += 1
         timer?.invalidate()
         timer = nil
+        resizeTask?.cancel()
         frames = nil
     }
 

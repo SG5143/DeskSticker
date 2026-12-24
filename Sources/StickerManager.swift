@@ -11,6 +11,14 @@ final class StickerManager: NSObject {
     private(set) var imports = 0
     private let loader = StickerImageLoader.shared
 
+    private func pixelLimit(for record: Record?) -> Int {
+        let rect = record?.rect ?? .zero
+        let screen = NSScreen.screens.first { $0.frame.contains(rect.isEmpty ? NSEvent.mouseLocation : rect.origin) }
+        let scale = screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        let length = rect.isEmpty ? 156 : max(rect.width, rect.height)
+        return Int(ceil(min(4096, length) * scale))
+    }
+
     init(store: StickerStore = StickerStore()) {
         self.store = store
         super.init()
@@ -34,7 +42,7 @@ final class StickerManager: NSObject {
         refresh()
         for entry in windows.entries {
             let url = URL(fileURLWithPath: entry.record.path)
-            guard let loaded = try? await loader.load(url) else { continue }
+            guard let loaded = try? await loader.load(url, maxPixel: pixelLimit(for: entry.record)) else { continue }
             windows.insert(entry.record, image: loaded.image, replacing: entry)
             router.update(windows.entries.compactMap { $0.panel })
         }
@@ -88,7 +96,7 @@ final class StickerManager: NSObject {
         for url in urls {
             do {
                 let loaded = try await loader.load(
-                    url, archiveIn: store.root)
+                    url, archiveIn: store.root, maxPixel: pixelLimit(for: entry?.record))
                 let record = Record(
                     path: loaded.path,
                     rect: entry?.record.rect ?? CGRect(origin: windows.nextOrigin(), size: .zero),
