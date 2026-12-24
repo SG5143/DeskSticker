@@ -1,0 +1,46 @@
+import Cocoa
+import Testing
+
+@testable import DeskSticker
+
+@Suite("이미지 파일 읽기")
+struct StickerImageLoaderTests {
+    @Test("메인 스레드 밖에서 읽은 데이터를 그대로 보관한다")
+    @MainActor func backgroundRead() async throws {
+        let env = try TestEnvironment()
+        let bytes = try Data(contentsOf: StickerFactory.webP())
+        let loader = StickerImageLoader { _ in
+            #expect(!Thread.isMainThread)
+            return bytes
+        }
+        let loaded = try await loader.load(URL(fileURLWithPath: env.item.path), archiveIn: env.store.root)
+        let saved = try Data(contentsOf: URL(fileURLWithPath: loaded.path))
+        #expect(saved == bytes)
+    }
+
+    @Test("손상된 이미지는 보관하지 않는다")
+    func invalidImage() async throws {
+        let env = try TestEnvironment()
+        let loader = StickerImageLoader { _ in Data([0, 1]) }
+        await #expect(throws: CocoaError.self) {
+            try await loader.load(URL(fileURLWithPath: env.item.path), archiveIn: env.store.root)
+        }
+        #expect(!FileManager.default.fileExists(atPath: env.store.images.path))
+    }
+}
+
+extension WindowTests {
+    @Test("여러 파일을 추가한 뒤 다시 시작해도 선택한 순서대로 표시한다")
+    @MainActor static func importOrder() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let files = try [StickerFactory.gif(in: session.env.root), StickerFactory.webP(),
+                         StickerFactory.png(in: session.env.root)]
+        await session.manager.importFiles(files)
+        let paths = session.windows.layout.records.map(\.path)
+        #expect(paths.map { URL(fileURLWithPath: $0).lastPathComponent } == files.map(\.lastPathComponent))
+        try await session.manager.start()
+        #expect(session.windows.layout.records.map(\.path) == paths)
+        #expect(session.windows.entries.compactMap { $0.view }.count == 3)
+    }
+}

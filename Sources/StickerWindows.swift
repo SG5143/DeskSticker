@@ -165,15 +165,17 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         entries.removeAll()
         floating = layout.floating
         for record in layout.records {
-            entries.append(makeWindow(record) ?? StickerEntry(record))
+            entries.append(StickerEntry(record))
         }
     }
 
-    func insert(_ record: Record, replacing missing: StickerEntry? = nil) throws {
-        guard let entry = makeWindow(record) else { throw CocoaError(.fileReadCorruptFile) }
-        if let missing, let i = entries.firstIndex(where: { $0 === missing && $0.panel == nil }) {
+    func insert(_ record: Record, image: StickerImage, replacing missing: StickerEntry? = nil) {
+        if let missing {
+            guard let i = entries.firstIndex(where: { $0 === missing && $0.panel == nil }) else { return }
+            let entry = makeWindow(record, image: image)
             entries[i] = entry
         } else {
+            let entry = makeWindow(record, image: image)
             entries.append(entry)
         }
     }
@@ -208,11 +210,9 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
     }
 
-    private func makeWindow(_ record: Record) -> StickerEntry? {
+    private func makeWindow(_ record: Record, image: StickerImage) -> StickerEntry {
         let sticker = Sticker()
-        guard sticker.load(record.path) else {
-            return nil
-        }
+        sticker.configure(image)
         var rect = record.rect
         let longest = max(rect.width, rect.height)
         let factor =

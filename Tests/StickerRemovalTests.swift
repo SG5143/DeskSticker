@@ -7,13 +7,13 @@ extension WindowTests {
     @Suite("스티커 삭제와 재연결")
     @MainActor struct StickerRemovalTests {
         @Test("누락된 항목을 다시 연결해도 다른 창과 순서가 유지된다")
-        func reconnect() throws {
-            let session = try StickerSession()
+        func reconnect() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             let missing = try session.addMissing()
             let view = try session.add()
             let other = try #require(session.windows.entries.last)
-            try session.windows.insert(other.record, replacing: missing)
+            await session.manager.importFiles([URL(fileURLWithPath: other.record.path)], replacing: missing)
             #expect(session.windows.entries.count == 2)
             #expect(session.windows.entries.last === other)
             #expect(session.windows.entries.first?.view != nil)
@@ -21,8 +21,8 @@ extension WindowTests {
         }
 
         @Test("스티커를 삭제해도 다른 창과 직전 설정이 남는다")
-        func removeSticker() throws {
-            let session = try StickerSession()
+        func removeSticker() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             session.manager.toggleLevel()
             let keep = try session.add()
@@ -39,8 +39,8 @@ extension WindowTests {
         }
 
         @Test("누락된 항목만 목록에서 삭제하고 정상 파일은 보존한다")
-        func removeMissing() throws {
-            let session = try StickerSession()
+        func removeMissing() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             let missing = try session.addMissing()
             _ = try session.add()

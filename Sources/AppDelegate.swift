@@ -5,9 +5,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menu: StatusMenu?
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu = StatusMenu(manager: manager)
-        do { try manager.start() } catch {
-            manager.report(error)
-            NSApp.terminate(nil)
+        Task { @MainActor in
+            do { try await manager.start() } catch {
+                manager.report(error)
+                NSApp.terminate(nil)
+            }
         }
     }
     func applicationWillTerminate(_ notification: Notification) { manager.save() }

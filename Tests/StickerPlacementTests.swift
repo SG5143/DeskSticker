@@ -67,8 +67,8 @@ struct StickerPlacementTests {
 
 extension WindowTests {
     @Test("고정된 스티커도 화면 안으로 이동하고 변경된 위치를 저장한다")
-    @MainActor static func lockedStickerRelocation() throws {
-        let session = try StickerSession()
+    @MainActor static func lockedStickerRelocation() async throws {
+        let session = try await StickerSession()
         defer { session.close() }
         let sticker = try session.add()
         sticker.lock()
@@ -86,7 +86,7 @@ extension WindowTests {
 extension WindowTests {
     @Test("화면 변경 알림을 받으면 화면 밖의 창을 다시 배치한다")
     @MainActor static func screenNotification() async throws {
-        let session = try StickerSession()
+        let session = try await StickerSession()
         defer { session.close() }
         let sticker = try session.add()
         let window = try #require(sticker.window)
@@ -107,8 +107,8 @@ extension WindowTests {
         let external: StickerDisplay
         let laptop: StickerDisplay
 
-        init() throws {
-            session = try StickerSession()
+        init() async throws {
+            session = try await StickerSession()
             let area = session.rect.insetBy(dx: -60, dy: -60)
             external = StickerDisplay(id: "external", frame: area, visible: area)
             let small = CGRect(x: area.maxX + 20, y: area.minY, width: 60, height: 60)
@@ -135,14 +135,14 @@ extension WindowTests {
         }
 
         @Test("분리한 상태로 앱을 다시 시작해도 원래 모니터를 기억한다")
-        func restart() throws {
+        func restart() async throws {
             defer { session.close() }
             let view = try session.add()
             let original = try #require(view.window?.frame)
             session.windows.fitToDisplays([laptop])
             let remaining = [laptop]
             session.windows.connectedDisplays = { remaining }
-            try session.manager.start()
+            try await session.manager.start()
             let panel = try #require(session.windows.entries.first?.panel)
             #expect(laptop.visible.contains(panel.frame))
             session.windows.fitToDisplays([external, laptop])

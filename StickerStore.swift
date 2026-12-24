@@ -33,11 +33,11 @@ final class StickerStore {
     var previous: URL { root.appendingPathComponent("previous.json") }
     var hasPrevious: Bool { fm.fileExists(atPath: previous.path) }
 
-    func archive(_ source: URL) throws -> String {
+    func archive(_ source: URL, data: Data? = nil) throws -> String {
         let folder = images.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let target = folder.appendingPathComponent(source.lastPathComponent)
-        try Data(contentsOf: source).write(to: target, options: .atomic)
+        try (data ?? Data(contentsOf: source)).write(to: target, options: .atomic)
         return target.path
     }
 

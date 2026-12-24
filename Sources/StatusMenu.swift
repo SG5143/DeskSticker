@@ -26,20 +26,37 @@ final class StatusMenu: NSObject {
 
     private func refresh() {
         let menu = NSMenu()
+        guard manager.ready else {
+            menu.addItem(withTitle: "설정 불러오는 중…", action: nil, keyEquivalent: "")
+            menu.action("종료", self, #selector(quit))
+            status.menu = menu
+            return
+        }
+
+        if manager.restoring || manager.imports > 0 {
+            menu.addItem(withTitle: "스티커 불러오는 중…", action: nil, keyEquivalent: "")
+        }
+
         menu.action("스티커 추가하기", manager, #selector(StickerManager.openFile))
+
         menu.action(
             "다른 창 위에 표시", manager, #selector(StickerManager.toggleLevel), checked: manager.windows.floating)
+
         menu.action("로그인 시 자동 실행", login, #selector(LoginManager.toggleLogin))
+
         if manager.needsRightClickAccess {
             menu.action("고정 스티커 우클릭 허용하기", self, #selector(openAccessibility))
         }
+
         if manager.store.recoveryMessage != nil {
             menu.action("설정 복구 결과 보기…", self, #selector(showRecovery))
         }
-        if manager.store.hasPrevious {
+
+        if !manager.restoring, manager.imports == 0, manager.store.hasPrevious {
             menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
         }
-        for entry in manager.windows.entries where entry.panel == nil {
+
+        for entry in manager.windows.entries where !manager.restoring && entry.panel == nil {
             let title = "파일 없음 · \(entry.name)"
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
             item.toolTip = entry.record.path
@@ -49,16 +66,20 @@ final class StatusMenu: NSObject {
             for choice in choices.items { choice.representedObject = entry }
             item.submenu = choices
         }
+
         for entry in manager.windows.entries {
             if let sticker = entry.view, sticker.locked {
                 menu.action("고정해제 (\(entry.name))", sticker, #selector(Sticker.lock))
             }
+
         }
         menu.delegate = login
         login.menuNeedsUpdate(menu)
+
         menu.addItem(.separator())
         menu.action("디버그 모드", self, #selector(toggleDebug), checked: debug.enabled)
         debug.attach(to: menu, entries: manager.windows.entries)
+
         menu.addItem(.separator())
         menu.action("종료", self, #selector(quit))
         status.menu = menu

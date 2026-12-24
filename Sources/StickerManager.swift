@@ -6,7 +6,10 @@ final class StickerManager: NSObject {
     private let router = MouseEventRouter()
     var needsRightClickAccess: Bool { router.needsPermission }
     var onMenuChange: (() -> Void)?
-    private var ready = false
+    private(set) var ready = false
+    private(set) var restoring = false
+    private(set) var imports = 0
+    private let loader = StickerImageLoader.shared
 
     init(store: StickerStore = StickerStore()) {
         self.store = store
@@ -15,14 +18,27 @@ final class StickerManager: NSObject {
         router.onRoutingChange = { [weak self] in self?.onMenuChange?() }
     }
 
-    func start() throws {
-        apply(try store.loadInitialLayout(defaultOrigin: windows.nextOrigin()))
+    @MainActor func start() async throws {
+        ready = false
+        let layout = try await loader.initialLayout(store: store, origin: windows.nextOrigin())
+        await apply(layout)
     }
 
-    private func apply(_ layout: Layout) {
+    @MainActor private func apply(_ layout: Layout) async {
+        restoring = true
         ready = false
         windows.replace(with: layout)
+
+        // 읽지 못한 파일도 목록에 남겨 다시 연결할 수 있게 한다.
         ready = true
+        refresh()
+        for entry in windows.entries {
+            let url = URL(fileURLWithPath: entry.record.path)
+            guard let loaded = try? await loader.load(url) else { continue }
+            windows.insert(entry.record, image: loaded.image, replacing: entry)
+            router.update(windows.entries.compactMap { $0.panel })
+        }
+        restoring = false
         refresh()
     }
 
@@ -56,15 +72,31 @@ final class StickerManager: NSObject {
     }
 
     @objc func openFile() {
-        for url in ImagePicker.choose(multiple: true) {
+        guard ready else { return }
+        let urls = ImagePicker.choose(multiple: true)
+        guard !urls.isEmpty else { return }
+        Task { @MainActor in await importFiles(urls) }
+    }
+
+    @MainActor func importFiles(_ urls: [URL], replacing entry: StickerEntry? = nil) async {
+        imports += 1
+        onMenuChange?()
+        defer {
+            imports -= 1
+            changed()
+        }
+        for url in urls {
             do {
-                let path = try store.archive(url)
-                try windows.insert(
-                    Record(path: path, rect: CGRect(origin: windows.nextOrigin(), size: .zero), locked: false)
-                )
+                let loaded = try await loader.load(
+                    url, archiveIn: store.root)
+                let record = Record(
+                    path: loaded.path,
+                    rect: entry?.record.rect ?? CGRect(origin: windows.nextOrigin(), size: .zero),
+                    locked: entry?.record.locked ?? false, preferred: entry?.record.preferred)
+                windows.insert(record, image: loaded.image, replacing: entry)
+                refresh()
             } catch { report(error) }
         }
-        changed()
     }
 
     @objc func confirmRemoval(_ sender: NSMenuItem) {
@@ -91,12 +123,7 @@ final class StickerManager: NSObject {
         guard let entry = sender.representedObject as? StickerEntry,
             entry.panel == nil, let url = ImagePicker.choose(multiple: false).first
         else { return }
-        do {
-            let path = try store.archive(url)
-            let record = Record(path: path, rect: entry.record.rect, locked: entry.record.locked, preferred: entry.record.preferred)
-            try windows.insert(record, replacing: entry)
-            changed()
-        } catch { report(error) }
+        Task { @MainActor in await importFiles([url], replacing: entry) }
     }
 
     func report(_ error: Error) {
@@ -108,6 +135,7 @@ final class StickerManager: NSObject {
     }
 
     @objc func restorePrevious() {
+        guard ready, !restoring, imports == 0 else { return }
         do {
             let layout = try store.read(store.previous)
             let alert = NSAlert()
@@ -118,7 +146,9 @@ final class StickerManager: NSObject {
             alert.addButton(withTitle: "취소")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try store.save(layout)
-            apply(layout)
+            restoring = true
+            ready = false
+            Task { @MainActor in await apply(layout) }
         } catch { report(error) }
     }
 

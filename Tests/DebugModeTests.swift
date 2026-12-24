@@ -8,7 +8,7 @@ extension WindowTests {
     @MainActor struct DebugModeTests {
         @Test("가려진 WebP는 메뉴에 0 FPS로 표시된다")
         func hiddenFPS() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add(StickerFactory.webP())
             let menu = session.menu()
@@ -26,7 +26,7 @@ extension WindowTests {
 
         @Test("GIF 프레임을 측정하고 모드를 끄면 측정을 중단한다")
         func gifFPS() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add(StickerFactory.gif(in: session.env.root))
             let menu = session.menu()
@@ -41,7 +41,7 @@ extension WindowTests {
 
         @Test("WebP 스티커 네 개를 동시에 재생한다")
         func fourStickers() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let file = try StickerFactory.webP()
             let views = try (0..<4).map { _ in try session.add(file) }

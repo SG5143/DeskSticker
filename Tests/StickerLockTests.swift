@@ -7,8 +7,8 @@ extension WindowTests {
     @Suite("고정과 우클릭")
     @MainActor struct StickerLockTests {
         @Test("고정하면 클릭이 통과하고 해제하면 다시 받는다")
-        func clickThrough() throws {
-            let session = try StickerSession()
+        func clickThrough() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add()
             let panel = try #require(view.window)
@@ -21,8 +21,8 @@ extension WindowTests {
         }
 
         @Test("고정된 스티커의 우클릭 메뉴를 한 번만 연다")
-        func rightClick() throws {
-            let session = try StickerSession()
+        func rightClick() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add()
             var click = LockedClick()
@@ -40,8 +40,8 @@ extension WindowTests {
         }
 
         @Test("우클릭 도중 고정을 해제하면 메뉴가 열리지 않는다")
-        func unlockDuringClick() throws {
-            let session = try StickerSession()
+        func unlockDuringClick() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add()
             view.lock()

@@ -23,7 +23,7 @@ final class StickerSession {
     var store: StickerStore { env.store }
     private var statusMenu: StatusMenu?
 
-    init() throws {
+    init() async throws {
         _ = Self.launch
 
         let screen = try #require(NSScreen.main)
@@ -31,7 +31,7 @@ final class StickerSession {
         env = try TestEnvironment()
         manager = StickerManager(store: env.store)
         try store.save(Layout(records: [], floating: true))
-        try manager.start()
+        try await manager.start()
     }
 
     func close() {
@@ -51,7 +51,8 @@ final class StickerSession {
         let url = try file ?? StickerFactory.png(in: env.root)
         let path = try store.archive(url)
         let area = rect.offsetBy(dx: -110 * CGFloat(windows.entries.count), dy: 0)
-        try windows.insert(Record(path: path, rect: area, locked: false))
+        let image = try StickerImage(data: Data(contentsOf: url))
+        windows.insert(Record(path: path, rect: area, locked: false), image: image)
         manager.changed()
         return try #require(windows.entries.last?.view)
     }

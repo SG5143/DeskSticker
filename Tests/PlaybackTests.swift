@@ -8,7 +8,7 @@ extension WindowTests {
     @MainActor struct PlaybackTests {
         @Test("완전히 가리면 멈추고 일부가 보이면 재생한다")
         func occlusion() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add(StickerFactory.webP())
             let panel = try #require(view.window)
@@ -27,7 +27,7 @@ extension WindowTests {
 
         @Test("GIF가 가려져도 다른 WebP는 재생한다")
         func independentPlayback() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let webp = try session.add(StickerFactory.webP())
             let gif = try session.add(StickerFactory.gif(in: session.env.root))
@@ -43,7 +43,7 @@ extension WindowTests {
 
         @Test("화면 절전과 잠금이 모두 풀려야 재생한다")
         func sleepAndLock() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let webp = try session.add(StickerFactory.webP())
             let gif = try session.add(StickerFactory.gif(in: session.env.root))

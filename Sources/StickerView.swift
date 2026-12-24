@@ -1,6 +1,4 @@
 import Cocoa
-import ImageIO
-import UniformTypeIdentifiers
 
 final class Sticker: NSImageView {
     weak var owner: StickerManager?
@@ -150,32 +148,18 @@ final class Sticker: NSImageView {
         }
     }
 
-    func load(_ path: String) -> Bool {
+    func configure(_ prepared: StickerImage) {
         animates = false
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else {
-            return false
+        switch prepared {
+        case let .webP(frames, size):
+            self.frames = frames
+            originalSize = size
+            isAnimated = frames.count > 1
+        case let .standard(image, animated):
+            originalSize = image.size
+            isAnimated = animated
+            self.image = image
         }
-        if let source = CGImageSourceCreateWithData(
-            data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-            CGImageSourceGetType(source) as String? == UTType.webP.identifier
-        {
-            guard CGImageSourceGetCount(source) > 0,
-                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                let w = props[kCGImagePropertyPixelWidth] as? Int,
-                let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0
-            else { return false }
-            originalSize = NSSize(width: w, height: h)
-            frames = WebPFrames(source)
-            isAnimated = CGImageSourceGetCount(source) > 1
-            return true
-        }
-        guard let image = NSImage(data: data), image.isValid else { return false }
-        isAnimated = image.representations.contains {
-            (($0 as? NSBitmapImageRep)?.value(forProperty: .frameCount) as? Int ?? 1) > 1
-        }
-        originalSize = image.size
-        self.image = image
-        return true
     }
 
     func setPlaybackPause(_ reason: String?) {
@@ -205,7 +189,8 @@ final class Sticker: NSImageView {
 
     // 크기 조절이 끝나면 새 크기에 맞춰 이미지 처리
     func updateResolution() {
-        guard playbackActive || image == nil, frames != nil, let window, !bounds.isEmpty else { return }
+        guard let window, !bounds.isEmpty else { return }
+        guard frames != nil, playbackActive || image == nil else { return }
         let requested = ceil(max(bounds.width, bounds.height) * window.backingScaleFactor)
         let limit = Int(min(requested, max(originalSize.width, originalSize.height)))
         guard limit > 0, limit != pixelLimit else { return }
@@ -234,14 +219,18 @@ final class Sticker: NSImageView {
         }
     }
 
+    private func display(_ pixels: CGImage, size: CGSize) {
+        let bitmap = NSBitmapImageRep(cgImage: pixels)
+        bitmap.size = size
+        let result = NSImage(size: size)
+        result.addRepresentation(bitmap)
+        image = result
+    }
+
     private func present(_ frame: WebPFrames.Frame, _ index: Int) {
         guard let frames, playbackActive || image == nil || frames.count == 1 else { return }
         currentIndex = index
-        let representation = NSBitmapImageRep(cgImage: frame.pixels)
-        representation.size = bounds.size
-        let displayImage = NSImage(size: bounds.size)
-        displayImage.addRepresentation(representation)
-        image = displayImage
+        display(frame.pixels, size: bounds.size)
         meter?.record()
         if frames.count > 1 && playbackActive {
             prepare((index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)

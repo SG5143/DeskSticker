@@ -7,8 +7,8 @@ extension WindowTests {
     @Suite("크기 조절")
     @MainActor struct StickerResizeTests {
         @Test("고정하면 조절 상자가 닫히고 크기 변경 메뉴가 비활성화된다")
-        func lockedSize() throws {
-            let session = try StickerSession()
+        func lockedSize() async throws {
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add()
             view.editSize()
@@ -24,7 +24,7 @@ extension WindowTests {
 
         @Test("확대와 축소 후 화면 배율에 맞게 WebP를 다시 그린다")
         func webPResolution() async throws {
-            let session = try StickerSession()
+            let session = try await StickerSession()
             defer { session.close() }
             let view = try session.add(StickerFactory.webP())
             let panel = try #require(view.window)
