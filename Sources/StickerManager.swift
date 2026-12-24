@@ -9,6 +9,7 @@ final class StickerManager: NSObject {
     private(set) var ready = false
     private(set) var restoring = false
     private(set) var imports = 0
+    private(set) var cleaning = false
     private let loader = StickerImageLoader.shared
 
     private func pixelLimit(for record: Record?) -> Int {
@@ -86,7 +87,7 @@ final class StickerManager: NSObject {
     }
 
     @objc func openFile() {
-        guard ready else { return }
+        guard ready, !cleaning else { return }
         let urls = ImagePicker.choose(multiple: true)
         guard !urls.isEmpty else { return }
         Task { @MainActor in await importFiles(urls) }
@@ -134,7 +135,7 @@ final class StickerManager: NSObject {
     }
 
     @objc func reconnect(_ sender: NSMenuItem) {
-        guard let entry = sender.representedObject as? StickerEntry,
+        guard !cleaning, let entry = sender.representedObject as? StickerEntry,
             entry.panel == nil, let url = ImagePicker.choose(multiple: false).first
         else { return }
         Task { @MainActor in await importFiles([url], replacing: entry) }
@@ -148,8 +149,42 @@ final class StickerManager: NSObject {
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(store.root) }
     }
 
+    @objc @MainActor func cleanUnusedImages() {
+        guard ready, !restoring, imports == 0, !cleaning else { return }
+        cleaning = true
+        onMenuChange?()
+        Task { @MainActor in
+            defer {
+                cleaning = false
+                onMenuChange?()
+            }
+            do {
+                let items = try await loader.unusedImages(root: store.root, displayed: windows.layout)
+                let alert = NSAlert()
+                alert.informativeText = "현재 사용 중이거나 직전 설정과 백업에서 복구할 수 있는 이미지는 남겨 둡니다."
+                guard !items.isEmpty else {
+                    alert.messageText = "정리할 이미지가 없어요."
+                    alert.runModal()
+                    return
+                }
+                let bytes = items.reduce(Int64(0)) { $0 + Int64($1.bytes) }
+                let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                alert.messageText = "사용하지 않는 이미지 \(items.count)개(\(size))를 휴지통으로 옮길까요?"
+                alert.addButton(withTitle: "취소")
+                alert.addButton(withTitle: "휴지통으로 이동")
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+                let result = try await loader.cleanImages(Set(items), root: store.root, displayed: windows.layout)
+                let done = NSAlert()
+                done.messageText = "이미지 \(result.moved)개를 휴지통으로 옮겼어요."
+                let skipped = items.count - result.moved - result.failed
+                done.informativeText = "변경되어 제외한 파일 \(skipped)개 · 이동 실패 \(result.failed)개"
+                done.runModal()
+            } catch { report(error) }
+        }
+    }
+
     @objc func restorePrevious() {
-        guard ready, !restoring, imports == 0 else { return }
+        guard ready, !restoring, !cleaning, imports == 0 else { return }
         do {
             let layout = try store.read(store.previous)
             let alert = NSAlert()

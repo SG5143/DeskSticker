@@ -37,7 +37,11 @@ final class StatusMenu: NSObject {
             menu.addItem(withTitle: "스티커 불러오는 중…", action: nil, keyEquivalent: "")
         }
 
-        menu.action("스티커 추가하기", manager, #selector(StickerManager.openFile))
+        if manager.cleaning {
+            menu.addItem(withTitle: "보관 이미지 정리 중…", action: nil, keyEquivalent: "")
+        } else {
+            menu.action("스티커 추가하기", manager, #selector(StickerManager.openFile))
+        }
 
         menu.action(
             "다른 창 위에 표시", manager, #selector(StickerManager.toggleLevel), checked: manager.windows.floating)
@@ -52,11 +56,14 @@ final class StatusMenu: NSObject {
             menu.action("설정 복구 결과 보기…", self, #selector(showRecovery))
         }
 
-        if !manager.restoring, manager.imports == 0, manager.store.hasPrevious {
-            menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
+        if !manager.restoring, !manager.cleaning, manager.imports == 0 {
+            if manager.store.hasPrevious {
+                menu.action("직전 설정 복구…", manager, #selector(StickerManager.restorePrevious))
+            }
+            menu.action("사용하지 않는 이미지 정리…", manager, #selector(StickerManager.cleanUnusedImages))
         }
 
-        for entry in manager.windows.entries where !manager.restoring && entry.panel == nil {
+        for entry in manager.windows.entries where !manager.restoring && !manager.cleaning && entry.panel == nil {
             let reason = entry.unreadable ? "파일 읽기 실패" : "파일 없음"
             let title = "\(reason) · \(entry.name)"
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
