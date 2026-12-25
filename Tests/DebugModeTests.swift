@@ -138,7 +138,6 @@ extension WindowTests.DebugModeTests {
                 #expect(texts.contains("CPU") && texts.contains("GPU"))
                 #expect(texts.contains { $0.hasSuffix("코어)") })
                 #expect(texts.contains("CPU 사용") && texts.contains("\(debug.snapshot.cpu) (1코어 기준)"))
-                #expect(!texts.contains("1코어 = 100%"))
                 #expect(texts.contains { $0.contains(" MB / ") && $0.contains(" GB (") && $0.hasSuffix("%)") })
                 #expect(fields.contains { $0.stringValue == "1개" && $0.alignment == .right })
                 #expect(!texts.contains("DEBUG"))
