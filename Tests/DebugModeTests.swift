@@ -140,6 +140,7 @@ extension WindowTests.DebugModeTests {
                 #expect(texts.contains("CPU 사용") && texts.contains("\(debug.snapshot.cpu) (1코어 기준)"))
                 #expect(!texts.contains("1코어 = 100%"))
                 #expect(texts.contains { $0.contains(" MB / ") && $0.contains(" GB (") && $0.hasSuffix("%)") })
+                #expect(fields.contains { $0.stringValue == "1개" && $0.alignment == .right })
                 #expect(!texts.contains("DEBUG"))
                 #expect(fields.contains { $0.stringValue.hasPrefix("RAM") })
             }
@@ -275,6 +276,8 @@ extension WindowTests.DebugModeTests {
             panel.show(data, in: area, page: 1)
             let last = fields()
             #expect(last.count == full)
+            #expect(last.contains { $0.stringValue == "137개" && $0.alignment == .right })
+            #expect(last.contains { $0.stringValue == "2 / 2" })
             #expect(last.filter { $0.isHidden }.count == 405)
             #expect(last.contains { !$0.isHidden && $0.stringValue == "item-136" })
             panel.show(data, in: area, page: 2)

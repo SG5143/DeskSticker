@@ -116,9 +116,9 @@ final class DebugOverlay: NSPanel {
         label("\(data.cpu) (1코어 기준)", 90, 51, 200, right: true)
         label("RAM (RSS)", 10, 70, 80)
         label(data.ram, 90, 70, 200, right: true)
-        label("스티커  \(count)", 10, 93, 160, color: .lightGray)
-
-        if pages > 1 { label("\(page % pages + 1) / \(pages)", 170, 93, 120, right: true) }
+        label("스티커", 10, 93, 60, color: .lightGray)
+        if pages > 1 { label("\(page % pages + 1) / \(pages)", 70, 93, 110, color: .lightGray) }
+        label("\(count)개", 180, 93, 110, right: true)
         if count == 0 { label("등록된 스티커 없음", 10, 115, 280) }
 
         // 마지막 페이지가 짧아도 한 페이지 분량까지만 재사용한다
