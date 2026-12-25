@@ -47,6 +47,7 @@ final class DebugOverlay: NSPanel {
         let columns = min(max(1, Int((area.width - 24) / 300)), max(1, (count + lines - 1) / lines))
         let capacity = lines * columns
         let pages = max(1, (count + capacity - 1) / capacity)
+    private var visibleCount = 0
         let start = page % pages * capacity
         let height = 119 + min(lines, max(1, count)) * 22
         let rect = CGRect(
@@ -92,6 +93,7 @@ final class DebugOverlay: NSPanel {
         if count == 0 { label("등록된 스티커 없음", 10, 115, 280) }
 
         for (i, row) in data.rows.dropFirst(start).prefix(capacity).enumerated() {
+            if field.isHidden { field.isHidden = false }
             let x = 10 + i / lines * 300
             let y = 115 + i % lines * 22
             let status = row.status
@@ -102,7 +104,14 @@ final class DebugOverlay: NSPanel {
             label(status, x + 136, y, 144, right: true)
         }
 
-        while labels.count > used { labels.removeLast().removeFromSuperview() }
+        while labels.count > limit { labels.removeLast().removeFromSuperview() }
+        let previous = min(visibleCount, labels.count)
+        if used < previous {
+            for field in labels[used..<previous] { field.isHidden = true }
+        }
+        visibleCount = used
         if !isVisible { orderFrontRegardless() }
     }
 }
+        // 마지막 페이지가 짧아도 한 페이지 분량까지만 재사용한다
+        let limit = used + min(count, capacity) * 3

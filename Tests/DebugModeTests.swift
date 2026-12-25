@@ -250,3 +250,47 @@ extension WindowTests.DebugModeTests {
         }
     }
 }
+
+extension WindowTests.DebugModeTests {
+    @Test("짧은 마지막 페이지에서 필드를 재사용하고 화면이나 목록이 작아지면 정리한다")
+    func pageFields() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let menu = session.menu()
+        menu.toggleDebug()
+        let area = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        var data = DebugSnapshot(rows: (0..<137).map { .init(name: "item-\($0)", status: .staticImage) })
+        weak var released: NSTextField?
+        do {
+            let panel = try #require(menu.debug.panel)
+            let content = try #require(panel.contentView)
+            func fields() -> [NSTextField] { content.subviews.compactMap { $0 as? NSTextField } }
+            panel.show(data, in: area, page: 0)
+            let first = fields()
+            let full = first.count
+            #expect(first.filter { $0.stringValue == "●" }.count == 136)
+            panel.show(data, in: area, page: 1)
+            let last = fields()
+            #expect(last.count == full)
+            #expect(last.filter { $0.isHidden }.count == 405)
+            #expect(last.contains { !$0.isHidden && $0.stringValue == "item-136" })
+            panel.show(data, in: area, page: 2)
+            #expect(fields().allSatisfy { !$0.isHidden })
+            let reused = Set(first.map(ObjectIdentifier.init)).intersection(fields().map(ObjectIdentifier.init))
+            #expect(reused.count == full)
+            panel.show(data, in: area, page: 3)
+            #expect(fields().filter { $0.isHidden }.count == 405)
+            panel.show(data, in: CGRect(x: 0, y: 0, width: 324, height: 900), page: 0)
+            #expect(fields().count == full - 102 * 3)
+            data.rows = Array(data.rows.prefix(2))
+            panel.show(data, in: area, page: 0)
+            #expect(fields().count == full - 134 * 3 - 1)
+            data.rows.removeAll()
+            panel.show(data, in: area, page: 0)
+            #expect(fields().count == full - 136 * 3)
+            released = fields().first
+        }
+        menu.toggleDebug()
+        try await waitFor("필드 해제") { released == nil }
+    }
+}
