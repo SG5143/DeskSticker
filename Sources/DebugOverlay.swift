@@ -1,0 +1,108 @@
+import Cocoa
+import Metal
+
+struct DebugSnapshot: Equatable {
+    struct Row: Equatable {
+        let name: String
+        var status: String
+    }
+    var cpu = ""
+    var ram = ""
+    var rows: [Row] = []
+}
+
+final class DebugOverlay: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    private static let gpuName = MTLCreateSystemDefaultDevice()?.name ?? "확인 불가"
+    private static let cpuName: String = {
+        var bytes = [CChar](repeating: 0, count: 256)
+        var size = bytes.count
+        guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0,
+              size > 1, bytes[size - 1] == 0 else { return "확인 불가" }
+        return bytes.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    }()
+
+    private var labels: [NSTextField] = []
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        ignoresMouseEvents = true
+        isExcludedFromWindowsMenu = true
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        contentView?.wantsLayer = true
+        contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
+        contentView?.layer?.cornerRadius = 10
+    }
+
+    func show(_ data: DebugSnapshot, in area: CGRect, page: Int) {
+        let count = data.rows.count
+        let lines = max(1, Int((area.height - 143) / 22))
+        let columns = min(max(1, Int((area.width - 24) / 300)), max(1, (count + lines - 1) / lines))
+        let capacity = lines * columns
+        let pages = max(1, (count + capacity - 1) / capacity)
+        let start = page % pages * capacity
+        let height = 119 + min(lines, max(1, count)) * 22
+        let rect = CGRect(
+            x: area.minX + 12, 
+            y: area.maxY - 12 - CGFloat(height),
+            width: CGFloat(columns * 300), 
+            height: CGFloat(height)
+            )
+        if frame != rect { setFrame(rect, display: false) }
+
+        var used = 0
+        func label(_ text: String, _ x: Int, _ y: Int, _ width: Int,
+                   right: Bool = false, color: NSColor = .white) {
+            if used == labels.count {
+                let field = NSTextField(labelWithString: "")
+                field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                field.lineBreakMode = .byTruncatingMiddle
+                field.maximumNumberOfLines = 1
+                contentView?.addSubview(field)
+                labels.append(field)
+            }
+            let field = labels[used]
+            used += 1
+            let bounds = CGRect(x: x, y: height - y - 18, width: width, height: 18)
+            if field.frame != bounds { field.frame = bounds }
+            if field.stringValue != text { field.stringValue = text }
+            if field.textColor != color { field.textColor = color }
+            let alignment: NSTextAlignment = right ? .right : .left
+            if field.alignment != alignment { field.alignment = alignment }
+        }
+
+        label("CPU", 10, 10, 60)
+        label(Self.cpuName, 70, 10, 220, right: true)
+        label("GPU", 10, 29, 60)
+        label(Self.gpuName, 70, 29, 220, right: true)
+        label("CPU 사용", 10, 51, 100)
+        label(data.cpu, 110, 51, 180, right: true)
+        label("RAM (RSS)", 10, 70, 100)
+        label(data.ram, 110, 70, 180, right: true)
+        label("스티커  \(count)", 10, 93, 160, color: .lightGray)
+
+        if pages > 1 { label("\(page % pages + 1) / \(pages)", 170, 93, 120, right: true) }
+        if count == 0 { label("등록된 스티커 없음", 10, 115, 280) }
+
+        for (i, row) in data.rows.dropFirst(start).prefix(capacity).enumerated() {
+            let x = 10 + i / lines * 300
+            let y = 115 + i % lines * 22
+            let status = row.status
+            let color: NSColor = status.contains("실패") ? .systemRed : status.hasPrefix("재생 중") 
+            ? .systemGreen : status.hasSuffix("FPS") ? .systemYellow : .lightGray
+            label("●", x, y, 18, color: color)
+            label(row.name, x + 18, y, 118)
+            label(status, x + 136, y, 144, right: true)
+        }
+
+        while labels.count > used { labels.removeLast().removeFromSuperview() }
+        if !isVisible { orderFrontRegardless() }
+    }
+}

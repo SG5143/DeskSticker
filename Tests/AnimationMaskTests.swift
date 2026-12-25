@@ -56,9 +56,7 @@ extension WindowTests {
         let cover = WindowCoverage(number: -1, bounds: frame.offsetBy(dx: 0, dy: -6), canCover: true)
         session.windows.windowSnapshot = { [cover, sticker] }
         try await waitFor("투명 여백만 남으면 정지") { view.pauseReason == "가려짐" }
-        let items = try #require(menu.status.menu)
-        menu.menuNeedsUpdate(items)
-        #expect(items.items.contains { $0.title.contains("가려짐 0 FPS") })
+        try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == "가려짐 0 FPS" } }
         let partial = WindowCoverage(number: -1, bounds: frame.offsetBy(dx: 0, dy: -60), canCover: true)
         session.windows.windowSnapshot = { [partial, sticker] }
         session.windows.refreshCoverage()

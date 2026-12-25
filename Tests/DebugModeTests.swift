@@ -25,7 +25,7 @@ extension WindowTests {
             let menu = session.menu()
             menu.toggleDebug()
             func shows(_ text: String) -> Bool {
-                menu.status.menu?.items.contains { $0.title.contains(text) } == true
+                menu.debug.snapshot.rows.contains { $0.status.contains(text) }
             }
             #expect(shows("디코딩 실패 0 FPS"))
             #expect(!shows("재생 중"))
@@ -35,7 +35,7 @@ extension WindowTests {
             #expect(!shows("디코딩 실패"))
         }
 
-        @Test("가려진 WebP는 메뉴에 0 FPS로 표시된다")
+        @Test("가려진 WebP는 오버레이에 0 FPS로 표시된다")
         func hiddenFPS() async throws {
             let session = try await StickerSession()
             defer { session.close() }
@@ -47,8 +47,7 @@ extension WindowTests {
             let cover = try session.cover(view)
             defer { cover.orderOut(nil) }
             try await waitFor("WebP 정지") { view.meter?.fps == 0 && view.pauseReason == "가려짐" }
-            let items = try #require(menu.status.menu?.items)
-            #expect(items.contains { $0.title.contains("가려짐") && $0.title.hasSuffix(" 0 FPS") })
+            try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == "가려짐 0 FPS" } }
             menu.toggleDebug()
             #expect(view.meter == nil)
         }
@@ -79,5 +78,106 @@ extension WindowTests {
                 views.allSatisfy { ($0.meter?.fps ?? 0) > 0 }
             }
         }
+    }
+}
+
+extension WindowTests.DebugModeTests {
+    @Test("CPU 기준 시간, 다중 코어, RSS와 조회 실패를 구분한다")
+    func metrics() {
+        var value = ProcessMetrics()
+        value.update(time: 1, total: 2, rss: 10_000_000)
+        #expect(value.cpu == "측정 중")
+        #expect(value.ram == "10.0 MB")
+        value.update(time: 3, total: 5, rss: nil)
+        #expect(value.cpu == "150.0%")
+        #expect(value.ram == "측정 불가")
+        value.update(time: 3, total: 6, rss: 1)
+        #expect(value.cpu == "측정 불가")
+        value.update(time: 4, total: nil, rss: 1)
+        #expect(value.cpu == "측정 불가")
+        value.update(time: 5, total: 7, rss: 1)
+        #expect(value.cpu == "측정 중")
+    }
+
+    @Test("주 디스플레이에만 입력을 통과하는 패널을 하나만 표시하고 종료 시 측정을 해제한다")
+    func overlay() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let menu = session.menu()
+        let debug = menu.debug
+        menu.toggleDebug()
+        #expect(debug.snapshot.rows.isEmpty)
+        let image = try session.add()
+        #expect(debug.snapshot.rows.first?.status == "일반 이미지")
+        session.windows.remove(image)
+        session.manager.changed()
+        #expect(debug.snapshot.rows.isEmpty)
+        let view = try session.add(StickerFactory.webP())
+        for _ in 0..<3 {
+            if !debug.enabled { menu.toggleDebug() }
+            do {
+                let screen = try #require(NSScreen.screens.first)
+                let panel = try #require(debug.panel)
+                debug.refresh()
+                #expect(debug.panel === panel)
+                #expect(NSApp.windows.filter { $0 is DebugOverlay && $0.isVisible }.count == 1)
+                #expect(panel.screen == screen)
+                #expect(panel.isVisible && panel.ignoresMouseEvents)
+                #expect(!panel.canBecomeKey && panel.level.rawValue > NSWindow.Level.floating.rawValue)
+                #expect(panel.frame.minX == screen.visibleFrame.minX + 12)
+                #expect(panel.frame.maxY == screen.visibleFrame.maxY - 12)
+                let fields = panel.contentView?.subviews.compactMap { $0 as? NSTextField } ?? []
+                let texts = fields.map { $0.stringValue }
+                #expect(texts.contains("CPU") && texts.contains("GPU"))
+                #expect(texts.contains("CPU 사용") && texts.contains(debug.snapshot.cpu))
+                #expect(!texts.contains("1코어 = 100%"))
+                #expect(texts.contains { $0.hasSuffix(" MB") })
+                #expect(!texts.contains("DEBUG"))
+                #expect(fields.contains { $0.stringValue.hasPrefix("RAM") })
+            }
+            #expect(view.meter != nil)
+            weak var previousPanel = debug.panel
+            menu.toggleDebug()
+            #expect(view.meter == nil)
+            #expect(debug.panel == nil && !debug.enabled)
+            try await waitFor("패널 해제") { previousPanel == nil }
+        }
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(debug.snapshot == DebugSnapshot())
+        #expect(view.meter == nil)
+    }
+}
+
+extension WindowTests.DebugModeTests {
+    @Test("같은 파일명은 순번을 붙이고 재연결, 삭제, 복구 때 다시 계산한다")
+    func duplicateNames() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let windows = session.windows
+        let debug = session.menu().debug
+        func record(_ path: String) -> Record {
+            Record(path: path, rect: session.rect, locked: false)
+        }
+        let layout = Layout(records: [record("/a/shared.png"), record("/b/shared.png")], floating: false)
+        windows.replace(with: layout)
+        debug.toggle(windows)
+        defer { debug.toggle(windows) }
+        func names() -> [String] {
+            debug.refresh(sample: true)
+            return debug.snapshot.rows.map(\.name)
+        }
+        #expect(names() == ["shared.png", "shared.png (2)"])
+        let file = try StickerFactory.png(in: session.env.root)
+        let image = try StickerImage(data: Data(contentsOf: file))
+        windows.insert(record(file.path), image: image, replacing: windows.entries[0])
+        #expect(names() == [file.lastPathComponent, "shared.png"])
+        #expect(debug.snapshot.rows[0].status == "일반 이미지")
+        windows.replace(with: layout)
+        #expect(names() == ["shared.png", "shared.png (2)"])
+        windows.removeMissing(windows.entries[0])
+        #expect(names() == ["shared.png"])
+        debug.toggle(windows)
+        debug.toggle(windows)
+        #expect(names() == ["shared.png"])
     }
 }

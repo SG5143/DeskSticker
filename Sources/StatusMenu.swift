@@ -10,7 +10,7 @@ extension NSMenu {
 
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
-    private let debug = PlaybackDebug()
+    let debug = PlaybackDebug()
     private let login = LoginManager()
     private let manager: StickerManager
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -87,7 +87,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.action("디버그 모드", self, #selector(toggleDebug), checked: debug.enabled)
-        debug.attach(to: menu, entries: manager.windows.entries)
+        debug.refresh()
 
         menu.addItem(.separator())
         menu.action("종료", self, #selector(quit))
@@ -96,14 +96,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         login.menuNeedsUpdate(menu)
-        if debug.enabled {
-            manager.windows.refreshCoverage()
-            debug.updateRows(sample: true)
-        }
     }
 
     @objc func toggleDebug() {
-        debug.toggle()
+        debug.toggle(manager.windows)
         refresh()
     }
 

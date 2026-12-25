@@ -33,7 +33,10 @@ final class StickerEntry {
 
 @MainActor
 final class StickerWindows: NSObject, NSWindowDelegate {
-    private(set) var entries: [StickerEntry] = []
+    private(set) var entriesRevision: UInt64 = 0
+    private(set) var entries: [StickerEntry] = [] {
+        didSet { entriesRevision &+= 1 }
+    }
     var floating = false {
         didSet { for entry in entries { entry.panel?.level = level } }
     }
