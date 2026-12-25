@@ -196,6 +196,7 @@ final class Sticker: NSImageView {
         pauseReason = reason
         let active = playbackActive
         guard active != wasActive else { return }
+        if active { meter?.reset() }
         if let frames {
             if active {
                 if frames.count > 1 && image != nil { pixelLimit = 0 }

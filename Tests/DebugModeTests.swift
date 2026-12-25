@@ -46,6 +46,9 @@ extension WindowTests {
             defer { cover.orderOut(nil) }
             try await waitFor("WebP 정지") { view.meter?.fps == 0 && view.pauseReason == "가려짐" }
             try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == .paused("가려짐") } }
+            cover.orderOut(nil)
+            try await waitFor("WebP 가림 해제") { view.pauseReason == nil }
+            try await checkResumedFPS(view, menu)
             menu.toggleDebug()
             #expect(view.meter == nil)
         }
@@ -61,8 +64,23 @@ extension WindowTests {
             let cover = try session.cover(view)
             defer { cover.orderOut(nil) }
             try await waitFor("GIF 정지") { view.meter?.fps == 0 && !view.animates }
+            view.setPlaybackPause("다른 데스크톱")
+            #expect(view.meter?.fps == 0)
+            cover.orderOut(nil)
+            view.setPlaybackPause(nil)
+            try await checkResumedFPS(view, menu)
             menu.toggleDebug()
             #expect(view.meter == nil)
+        }
+
+        private func checkResumedFPS(_ view: Sticker, _ menu: StatusMenu) async throws {
+            let meter = try #require(view.meter)
+            menu.debug.refresh(sample: true)
+            #expect(meter.fps == nil)
+            #expect(menu.debug.snapshot.rows.first?.status == .measuring)
+            try await waitFor("재개 후 FPS 측정") { (meter.fps ?? 0) > 0 }
+            view.setPlaybackPause(nil)
+            #expect((meter.fps ?? 0) > 0)
         }
 
         @Test("WebP 스티커 네 개를 동시에 재생한다")
