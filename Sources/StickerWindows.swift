@@ -58,6 +58,8 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
     private let timers = WindowTimers()
 
+    var onEnvironmentPauseChange: (@MainActor () -> Void)?
+    var environmentPaused: Bool { !pausedFor.isEmpty }
     private var pausedFor = Set<Notification.Name>()
     private static let lock = Notification.Name("com.apple.screenIsLocked")
     private static let unlock = Notification.Name("com.apple.screenIsUnlocked")
@@ -95,6 +97,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
             || notification.name == NSWorkspace.didWakeNotification {
             screenLayoutChanged()
         }
+        let wasPaused = environmentPaused
         switch notification.name {
         case NSWorkspace.didWakeNotification: pausedFor.remove(NSWorkspace.willSleepNotification)
         case NSWorkspace.screensDidWakeNotification: pausedFor.remove(NSWorkspace.screensDidSleepNotification)
@@ -107,6 +110,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         for entry in entries {
             if let panel = entry.panel { updatePlayback(panel) }
         }
+        if wasPaused != environmentPaused { onEnvironmentPauseChange?() }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {

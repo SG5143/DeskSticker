@@ -43,7 +43,8 @@ final class PlaybackDebug: NSObject {
     private(set) var panel: DebugOverlay?
     private var rowsRevision: UInt64?
     private var ticks = 0
-    var enabled: Bool { timer != nil }
+    var enabled: Bool { windows != nil }
+    var measuring: Bool { timer != nil }
 
     isolated deinit { stop() }
 
@@ -52,13 +53,17 @@ final class PlaybackDebug: NSObject {
         self.windows = windows
         NotificationCenter.default.addObserver(self, selector: #selector(render),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
-                     NSWorkspace.sessionDidBecomeActiveNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(resetCPU),
-                name: name, object: nil)
+        windows.onEnvironmentPauseChange = { [weak self] in self?.syncMeasurement() }
+        syncMeasurement()
+    }
+
+    private func syncMeasurement() {
+        guard let windows else { return }
+        if windows.environmentPaused {
+            suspendMeasurement()
+            return
         }
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(resetCPU),
-            name: Notification.Name("com.apple.screenIsUnlocked"), object: nil, suspensionBehavior: .deliverImmediately)
+        guard !measuring else { return }
         timer = Timer.onMain(every: 1, repeats: true) { [weak self] in
             guard let self else { return }
             ticks += 1
@@ -69,27 +74,28 @@ final class PlaybackDebug: NSObject {
         refresh()
     }
 
-    @objc private func resetCPU() { metrics = ProcessMetrics() }
-
-    private func stop() {
+    private func suspendMeasurement() {
         timer?.invalidate()
         timer = nil
-        NotificationCenter.default.removeObserver(self)
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
-        DistributedNotificationCenter.default().removeObserver(self)
         windows?.entries.forEach { $0.view?.meter = nil }
-        windows = nil
         panel?.orderOut(nil)
         panel = nil
         rowsRevision = nil
         snapshot = DebugSnapshot()
-        metrics = ProcessMetrics()
         ticks = 0
     }
 
     func refresh(sample: Bool = false) {
-        guard enabled, let windows else { return }
+        guard measuring, let windows else { return }
         if rowsRevision != windows.entriesRevision {
+        metrics = ProcessMetrics()
+    }
+
+    private func stop() {
+        windows?.onEnvironmentPauseChange = nil
+        NotificationCenter.default.removeObserver(self)
+        suspendMeasurement()
+        windows = nil
             var counts = [String: Int]()
             snapshot.rows = windows.entries.map { entry in
                 let file = URL(fileURLWithPath: entry.record.path, isDirectory: false).lastPathComponent
@@ -119,7 +125,7 @@ final class PlaybackDebug: NSObject {
     }
 
     @objc private func render() {
-        guard enabled else { return }
+        guard measuring else { return }
         // 첫 화면은 키보드 포커스와 무관한 macOS 주 디스플레이
         guard let primary = NSScreen.screens.first else {
             panel?.orderOut(nil)

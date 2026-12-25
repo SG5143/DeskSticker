@@ -181,3 +181,67 @@ extension WindowTests.DebugModeTests {
         #expect(names() == ["shared.png"])
     }
 }
+
+extension WindowTests.DebugModeTests {
+    @Test("화면 절전 중에는 측정을 멈추고 모든 중단 사유가 해제되면 새로 측정한다")
+    func suspendDebug() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let view = try session.add(StickerFactory.webP())
+        let menu = session.menu()
+        let debug = menu.debug
+        func send(_ name: Notification.Name) {
+            session.windows.environmentChanged(Notification(name: name))
+        }
+        menu.toggleDebug()
+        send(NSWorkspace.screensDidSleepNotification)
+        let paused = debug.snapshot
+        try await Task.sleep(for: .milliseconds(2200))
+        #expect(debug.enabled)
+        #expect(!debug.measuring)
+        #expect(debug.snapshot == paused)
+        #expect(view.meter == nil)
+        #expect(debug.panel?.isVisible != true)
+        send(Notification.Name("com.apple.screenIsLocked"))
+        send(NSWorkspace.willSleepNotification)
+        send(NSWorkspace.sessionDidResignActiveNotification)
+        send(NSWorkspace.screensDidWakeNotification)
+        send(NSWorkspace.didWakeNotification)
+        send(Notification.Name("com.apple.screenIsUnlocked"))
+        debug.refresh()
+        #expect(view.meter == nil)
+        send(NSWorkspace.sessionDidBecomeActiveNotification)
+        #expect(debug.snapshot.cpu == "측정 중")
+        #expect(debug.panel?.isVisible == true)
+        let meter = try #require(view.meter)
+        #expect(meter.fps == nil)
+        send(NSWorkspace.sessionDidBecomeActiveNotification)
+        #expect(view.meter === meter)
+        try await waitFor("복귀 후 측정") { meter.fps != nil && debug.snapshot.cpu.hasSuffix("%") }
+    }
+}
+
+extension WindowTests.DebugModeTests {
+    @Test("중단 중 디버그 모드를 켰다가 끄면 복귀해도 측정하지 않는다")
+    func toggleWhileSuspended() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let menu = session.menu()
+        let debug = menu.debug
+        for (pause, resume) in [
+            (Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked")),
+            (NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
+            (NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
+            (NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification)
+        ] {
+            session.windows.environmentChanged(Notification(name: pause))
+            menu.toggleDebug()
+            #expect(debug.enabled && !debug.measuring)
+            #expect(debug.panel == nil)
+            menu.toggleDebug()
+            session.windows.environmentChanged(Notification(name: resume))
+            #expect(!debug.enabled && !debug.measuring)
+            #expect(debug.panel == nil)
+        }
+    }
+}
