@@ -132,7 +132,8 @@ extension WindowTests.DebugModeTests {
                 let fields = panel.contentView?.subviews.compactMap { $0 as? NSTextField } ?? []
                 let texts = fields.map { $0.stringValue }
                 #expect(texts.contains("CPU") && texts.contains("GPU"))
-                #expect(texts.contains("CPU 사용") && texts.contains(debug.snapshot.cpu))
+                #expect(texts.contains { $0.hasSuffix("코어)") })
+                #expect(texts.contains("CPU 사용") && texts.contains("\(debug.snapshot.cpu) (1코어 기준)"))
                 #expect(!texts.contains("1코어 = 100%"))
                 #expect(texts.contains { $0.hasSuffix(" MB") })
                 #expect(!texts.contains("DEBUG"))

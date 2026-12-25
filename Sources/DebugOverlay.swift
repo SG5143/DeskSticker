@@ -43,7 +43,12 @@ final class DebugOverlay: NSPanel {
         var size = bytes.count
         guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0,
               size > 1, bytes[size - 1] == 0 else { return "확인 불가" }
-        return bytes.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let model = bytes.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        var cores: Int32 = 0
+        size = MemoryLayout.size(ofValue: cores)
+        guard sysctlbyname("hw.physicalcpu_max", &cores, &size, nil, 0) == 0,
+              cores > 0 else { return model }
+        return "\(model) (\(cores)코어)"
     }()
 
     private var labels: [NSTextField] = []
@@ -107,8 +112,8 @@ final class DebugOverlay: NSPanel {
         label(Self.cpuName, 70, 10, 220, right: true)
         label("GPU", 10, 29, 60)
         label(Self.gpuName, 70, 29, 220, right: true)
-        label("CPU 사용", 10, 51, 100)
-        label(data.cpu, 110, 51, 180, right: true)
+        label("CPU 사용", 10, 51, 80)
+        label("\(data.cpu) (1코어 기준)", 90, 51, 200, right: true)
         label("RAM (RSS)", 10, 70, 100)
         label(data.ram, 110, 70, 180, right: true)
         label("스티커  \(count)", 10, 93, 160, color: .lightGray)
