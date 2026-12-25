@@ -103,7 +103,12 @@ extension WindowTests.DebugModeTests {
     func overlay() async throws {
         let session = try await StickerSession()
         defer { session.close() }
+        let original = try #require(menu.status.menu)
+        let toggle = try #require(original.items.first { $0.action == #selector(StatusMenu.toggleDebug) })
         let menu = session.menu()
+        #expect(menu.status.menu === original)
+        #expect(toggle.state == .on)
+        #expect(debug.panel?.isVisible == true)
         let debug = menu.debug
         menu.toggleDebug()
         #expect(debug.snapshot.rows.isEmpty)

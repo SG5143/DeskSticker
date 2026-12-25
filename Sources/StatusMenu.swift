@@ -100,7 +100,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc func toggleDebug() {
         debug.toggle(manager.windows)
-        refresh()
+        let item = status.menu?.items.first { $0.action == #selector(toggleDebug) }
+        item?.state = debug.enabled ? .on : .off
     }
 
     @objc private func showRecovery() {
