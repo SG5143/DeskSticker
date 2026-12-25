@@ -305,7 +305,7 @@ extension WindowTests.DebugModeTests {
     @Test("상태별 문구와 색상을 구분하고 중지 사유의 내용은 색상에 영향을 주지 않는다")
     func statusPresentation() {
         let cases: [(PlaybackStatus, String, NSColor)] = [
-            (.staticImage, "일반 이미지", .lightGray),
+            (.staticImage, "일반 이미지", .white),
             (.measuring, "측정 중", .lightGray),
             (.playing(24), "재생 중 24 FPS", .systemGreen),
             (.paused("가려짐"), "가려짐 0 FPS", .systemYellow),

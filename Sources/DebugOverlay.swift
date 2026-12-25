@@ -16,7 +16,8 @@ extension PlaybackStatus {
 
     @MainActor var color: NSColor {
         switch self {
-        case .staticImage, .measuring, .unavailable: .lightGray
+        case .staticImage: .white
+        case .measuring, .unavailable: .lightGray
         case .playing: .systemGreen
         case .paused, .waiting: .systemYellow
         case .decodingFailed: .systemRed
