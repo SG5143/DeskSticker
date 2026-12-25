@@ -2,6 +2,16 @@ import Foundation
 import Darwin
 
 struct ProcessMetrics {
+    private static let physicalMemory = ProcessInfo.processInfo.physicalMemory
+
+    static func memoryText(rss: UInt64, capacity: UInt64) -> String {
+        let used = String(format: "%.1f MB", Double(rss) / 1_000_000)
+        guard capacity > 0 else { return used }
+        // 설치 용량은 Mac 사양 표기에 맞추고 비율은 반올림 전 바이트로 계산
+        let gb = Double(capacity) / 1_073_741_824
+        return used + String(format: " / %.0f GB (%.2f%%)", gb, Double(rss) * 100 / Double(capacity))
+    }
+
     private var previous: (time: Double, cpu: Double)?
     private(set) var cpu = "측정 중"
     private(set) var ram = "측정 중"
@@ -28,7 +38,7 @@ struct ProcessMetrics {
     }
 
     mutating func update(time: Double, total: Double?, rss: UInt64?) {
-        ram = rss.map { String(format: "%.1f MB", Double($0) / 1_000_000) } ?? "측정 불가"
+        ram = rss.map { Self.memoryText(rss: $0, capacity: Self.physicalMemory) } ?? "측정 불가"
 
         let last = previous
         previous = total.map { (time, $0) }

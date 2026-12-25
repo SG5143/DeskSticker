@@ -114,8 +114,8 @@ final class DebugOverlay: NSPanel {
         label(Self.gpuName, 70, 29, 220, right: true)
         label("CPU 사용", 10, 51, 80)
         label("\(data.cpu) (1코어 기준)", 90, 51, 200, right: true)
-        label("RAM (RSS)", 10, 70, 100)
-        label(data.ram, 110, 70, 180, right: true)
+        label("RAM (RSS)", 10, 70, 80)
+        label(data.ram, 90, 70, 200, right: true)
         label("스티커  \(count)", 10, 93, 160, color: .lightGray)
 
         if pages > 1 { label("\(page % pages + 1) / \(pages)", 170, 93, 120, right: true) }

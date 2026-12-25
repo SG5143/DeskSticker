@@ -85,7 +85,11 @@ extension WindowTests.DebugModeTests {
         var value = ProcessMetrics()
         value.update(time: 1, total: 2, rss: 10_000_000)
         #expect(value.cpu == "측정 중")
-        #expect(value.ram == "10.0 MB")
+        #expect(value.ram.hasPrefix("10.0 MB / "))
+        let capacity: UInt64 = 24 * 1_073_741_824
+        #expect(ProcessMetrics.memoryText(rss: 20_000_000, capacity: capacity) == "20.0 MB / 24 GB (0.08%)")
+        #expect(ProcessMetrics.memoryText(rss: capacity / 2, capacity: capacity).hasSuffix("(50.00%)"))
+        #expect(ProcessMetrics.memoryText(rss: 10_000_000, capacity: 0) == "10.0 MB")
         value.update(time: 3, total: 5, rss: nil)
         #expect(value.cpu == "150.0%")
         #expect(value.ram == "측정 불가")
@@ -135,7 +139,7 @@ extension WindowTests.DebugModeTests {
                 #expect(texts.contains { $0.hasSuffix("코어)") })
                 #expect(texts.contains("CPU 사용") && texts.contains("\(debug.snapshot.cpu) (1코어 기준)"))
                 #expect(!texts.contains("1코어 = 100%"))
-                #expect(texts.contains { $0.hasSuffix(" MB") })
+                #expect(texts.contains { $0.contains(" MB / ") && $0.contains(" GB (") && $0.hasSuffix("%)") })
                 #expect(!texts.contains("DEBUG"))
                 #expect(fields.contains { $0.stringValue.hasPrefix("RAM") })
             }
