@@ -1,10 +1,33 @@
 import Cocoa
 import Metal
 
+extension PlaybackStatus {
+    var text: String {
+        switch self {
+        case .staticImage: "일반 이미지"
+        case .measuring: "측정 중"
+        case .playing(let fps): "재생 중 \(fps) FPS"
+        case .paused(let reason): "\(reason) 0 FPS"
+        case .waiting: "프레임 대기 중 0 FPS"
+        case .decodingFailed: "디코딩 실패 0 FPS"
+        case .unavailable: "미확인"
+        }
+    }
+
+    @MainActor var color: NSColor {
+        switch self {
+        case .staticImage, .measuring, .unavailable: .lightGray
+        case .playing: .systemGreen
+        case .paused, .waiting: .systemYellow
+        case .decodingFailed: .systemRed
+        }
+    }
+}
+
 struct DebugSnapshot: Equatable {
     struct Row: Equatable {
         let name: String
-        var status: String
+        var status: PlaybackStatus
     }
     var cpu = ""
     var ram = ""
@@ -24,6 +47,7 @@ final class DebugOverlay: NSPanel {
     }()
 
     private var labels: [NSTextField] = []
+    private var visibleCount = 0
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -47,7 +71,6 @@ final class DebugOverlay: NSPanel {
         let columns = min(max(1, Int((area.width - 24) / 300)), max(1, (count + lines - 1) / lines))
         let capacity = lines * columns
         let pages = max(1, (count + capacity - 1) / capacity)
-    private var visibleCount = 0
         let start = page % pages * capacity
         let height = 119 + min(lines, max(1, count)) * 22
         let rect = CGRect(
@@ -70,6 +93,7 @@ final class DebugOverlay: NSPanel {
                 labels.append(field)
             }
             let field = labels[used]
+            if field.isHidden { field.isHidden = false }
             used += 1
             let bounds = CGRect(x: x, y: height - y - 18, width: width, height: 18)
             if field.frame != bounds { field.frame = bounds }
@@ -92,16 +116,14 @@ final class DebugOverlay: NSPanel {
         if pages > 1 { label("\(page % pages + 1) / \(pages)", 170, 93, 120, right: true) }
         if count == 0 { label("등록된 스티커 없음", 10, 115, 280) }
 
+        // 마지막 페이지가 짧아도 한 페이지 분량까지만 재사용한다
+        let limit = used + min(count, capacity) * 3
         for (i, row) in data.rows.dropFirst(start).prefix(capacity).enumerated() {
-            if field.isHidden { field.isHidden = false }
             let x = 10 + i / lines * 300
             let y = 115 + i % lines * 22
-            let status = row.status
-            let color: NSColor = status.contains("실패") ? .systemRed : status.hasPrefix("재생 중") 
-            ? .systemGreen : status.hasSuffix("FPS") ? .systemYellow : .lightGray
-            label("●", x, y, 18, color: color)
+            label("●", x, y, 18, color: row.status.color)
             label(row.name, x + 18, y, 118)
-            label(status, x + 136, y, 144, right: true)
+            label(row.status.text, x + 136, y, 144, right: true)
         }
 
         while labels.count > limit { labels.removeLast().removeFromSuperview() }
@@ -113,5 +135,3 @@ final class DebugOverlay: NSPanel {
         if !isVisible { orderFrontRegardless() }
     }
 }
-        // 마지막 페이지가 짧아도 한 페이지 분량까지만 재사용한다
-        let limit = used + min(count, capacity) * 3

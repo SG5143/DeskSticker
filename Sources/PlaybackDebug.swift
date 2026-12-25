@@ -1,5 +1,15 @@
 import Cocoa
 
+enum PlaybackStatus: Equatable {
+    case staticImage
+    case measuring
+    case playing(Int)
+    case paused(String)
+    case waiting
+    case decodingFailed
+    case unavailable
+}
+
 // 초당 실제로 바뀐 프레임 수 측정
 @MainActor
 final class FrameMeter {
@@ -79,6 +89,14 @@ final class PlaybackDebug: NSObject {
         timer = nil
         windows?.entries.forEach { $0.view?.meter = nil }
         panel?.orderOut(nil)
+        metrics = ProcessMetrics()
+    }
+
+    private func stop() {
+        windows?.onEnvironmentPauseChange = nil
+        NotificationCenter.default.removeObserver(self)
+        suspendMeasurement()
+        windows = nil
         panel = nil
         rowsRevision = nil
         snapshot = DebugSnapshot()
@@ -88,20 +106,12 @@ final class PlaybackDebug: NSObject {
     func refresh(sample: Bool = false) {
         guard measuring, let windows else { return }
         if rowsRevision != windows.entriesRevision {
-        metrics = ProcessMetrics()
-    }
-
-    private func stop() {
-        windows?.onEnvironmentPauseChange = nil
-        NotificationCenter.default.removeObserver(self)
-        suspendMeasurement()
-        windows = nil
             var counts = [String: Int]()
             snapshot.rows = windows.entries.map { entry in
                 let file = URL(fileURLWithPath: entry.record.path, isDirectory: false).lastPathComponent
                 let n = counts[file, default: 0] + 1
                 counts[file] = n
-                return DebugSnapshot.Row(name: n == 1 ? file : "\(file) (\(n))", status: "")
+                return DebugSnapshot.Row(name: n == 1 ? file : "\(file) (\(n))", status: .unavailable)
             }
             rowsRevision = windows.entriesRevision
         }
@@ -113,15 +123,15 @@ final class PlaybackDebug: NSObject {
         render()
     }
 
-    private func status(_ view: Sticker?, sample: Bool) -> String {
-        guard let view else { return "미확인" }
-        guard view.isAnimated else { return "일반 이미지" }
+    private func status(_ view: Sticker?, sample: Bool) -> PlaybackStatus {
+        guard let view else { return .unavailable }
+        guard view.isAnimated else { return .staticImage }
         if view.meter == nil { view.meter = FrameMeter() }
         if sample { view.meter?.sample() }
-        if let reason = view.pauseReason { return "\(reason) 0 FPS" }
-        if view.decodingFailed { return "디코딩 실패 0 FPS" }
-        guard let fps = view.meter?.fps else { return "측정 중" }
-        return fps > 0 ? "재생 중 \(fps) FPS" : "프레임 대기 중 0 FPS"
+        if let reason = view.pauseReason { return .paused(reason) }
+        if view.decodingFailed { return .decodingFailed }
+        guard let fps = view.meter?.fps else { return .measuring }
+        return fps > 0 ? .playing(fps) : .waiting
     }
 
     @objc private func render() {

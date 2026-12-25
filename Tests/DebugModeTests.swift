@@ -24,15 +24,13 @@ extension WindowTests {
             try await waitFor("디코딩 중단") { view.decodingFailed }
             let menu = session.menu()
             menu.toggleDebug()
-            func shows(_ text: String) -> Bool {
-                menu.debug.snapshot.rows.contains { $0.status.contains(text) }
-            }
-            #expect(shows("디코딩 실패 0 FPS"))
-            #expect(!shows("재생 중"))
+            #expect(menu.debug.snapshot.rows.first?.status == .decodingFailed)
             panel.setContentSize(CGSize(width: 320, height: 160))
             view.updateResolution()
-            try await waitFor("재생 표시 복구") { !view.decodingFailed && shows("재생 중") }
-            #expect(!shows("디코딩 실패"))
+            try await waitFor("재생 표시 복구") {
+                guard case .playing(let fps) = menu.debug.snapshot.rows.first?.status else { return false }
+                return !view.decodingFailed && fps > 0
+            }
         }
 
         @Test("가려진 WebP는 오버레이에 0 FPS로 표시된다")
@@ -47,7 +45,7 @@ extension WindowTests {
             let cover = try session.cover(view)
             defer { cover.orderOut(nil) }
             try await waitFor("WebP 정지") { view.meter?.fps == 0 && view.pauseReason == "가려짐" }
-            try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == "가려짐 0 FPS" } }
+            try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == .paused("가려짐") } }
             menu.toggleDebug()
             #expect(view.meter == nil)
         }
@@ -103,17 +101,17 @@ extension WindowTests.DebugModeTests {
     func overlay() async throws {
         let session = try await StickerSession()
         defer { session.close() }
+        let menu = session.menu()
+        let debug = menu.debug
         let original = try #require(menu.status.menu)
         let toggle = try #require(original.items.first { $0.action == #selector(StatusMenu.toggleDebug) })
-        let menu = session.menu()
+        menu.toggleDebug()
         #expect(menu.status.menu === original)
         #expect(toggle.state == .on)
         #expect(debug.panel?.isVisible == true)
-        let debug = menu.debug
-        menu.toggleDebug()
         #expect(debug.snapshot.rows.isEmpty)
         let image = try session.add()
-        #expect(debug.snapshot.rows.first?.status == "일반 이미지")
+        #expect(debug.snapshot.rows.first?.status == .staticImage)
         session.windows.remove(image)
         session.manager.changed()
         #expect(debug.snapshot.rows.isEmpty)
@@ -176,7 +174,7 @@ extension WindowTests.DebugModeTests {
         let image = try StickerImage(data: Data(contentsOf: file))
         windows.insert(record(file.path), image: image, replacing: windows.entries[0])
         #expect(names() == [file.lastPathComponent, "shared.png"])
-        #expect(debug.snapshot.rows[0].status == "일반 이미지")
+        #expect(debug.snapshot.rows[0].status == .staticImage)
         windows.replace(with: layout)
         #expect(names() == ["shared.png", "shared.png (2)"])
         windows.removeMissing(windows.entries[0])
@@ -292,5 +290,25 @@ extension WindowTests.DebugModeTests {
         }
         menu.toggleDebug()
         try await waitFor("필드 해제") { released == nil }
+    }
+}
+
+extension WindowTests.DebugModeTests {
+    @Test("상태별 문구와 색상을 구분하고 중지 사유의 내용은 색상에 영향을 주지 않는다")
+    func statusPresentation() {
+        let cases: [(PlaybackStatus, String, NSColor)] = [
+            (.staticImage, "일반 이미지", .lightGray),
+            (.measuring, "측정 중", .lightGray),
+            (.playing(24), "재생 중 24 FPS", .systemGreen),
+            (.paused("가려짐"), "가려짐 0 FPS", .systemYellow),
+            (.paused("연결 실패"), "연결 실패 0 FPS", .systemYellow),
+            (.waiting, "프레임 대기 중 0 FPS", .systemYellow),
+            (.decodingFailed, "디코딩 실패 0 FPS", .systemRed),
+            (.unavailable, "미확인", .lightGray)
+        ]
+        for (status, text, color) in cases {
+            #expect(status.text == text)
+            #expect(status.color == color)
+        }
     }
 }

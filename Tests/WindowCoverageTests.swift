@@ -41,7 +41,7 @@ extension WindowTests {
         session.windows.windowSnapshot = { [cover, target] }
         try await waitFor("가림 감지") { view.pauseReason == "가려짐" }
         let paused = view.image
-        try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == "가려짐 0 FPS" } }
+        try await waitFor("가려짐 표시") { menu.debug.snapshot.rows.contains { $0.status == .paused("가려짐") } }
         try await Task.sleep(for: .milliseconds(350))
         #expect(view.image === paused)
         session.windows.windowSnapshot = { [target] }
