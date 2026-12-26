@@ -35,23 +35,48 @@ struct DebugSnapshot: Equatable {
     var rows: [Row] = []
 }
 
-final class DebugOverlay: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-    private static let gpuName = MTLCreateSystemDefaultDevice()?.name ?? "확인 불가"
-    private static let cpuName: String = {
+struct DebugHardware {
+    let cpu: String
+    let gpu: String
+
+    init(model: String?, cores: Int32?, gpuName: String?) {
+        gpu = gpuName.flatMap { $0.isEmpty ? nil : $0 } ?? "확인 불가"
+        guard let model, !model.isEmpty else {
+            cpu = "확인 불가"
+            return
+        }
+        if let cores, cores > 0 {
+            cpu = "\(model) (\(cores)코어)"
+        } else {
+            cpu = model
+        }
+    }
+
+    static let current = DebugHardware(model: readModel(), cores: readCores(),
+                                       gpuName: MTLCreateSystemDefaultDevice()?.name)
+
+    private static func readModel() -> String? {
         var bytes = [CChar](repeating: 0, count: 256)
         var size = bytes.count
         guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0,
-              size > 1, bytes[size - 1] == 0 else { return "확인 불가" }
-        let model = bytes.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-        var cores: Int32 = 0
-        size = MemoryLayout.size(ofValue: cores)
-        guard sysctlbyname("hw.physicalcpu_max", &cores, &size, nil, 0) == 0,
-              cores > 0 else { return model }
-        return "\(model) (\(cores)코어)"
-    }()
+              size > 1, size <= bytes.count, bytes[size - 1] == 0 else { return nil }
+        return bytes.withUnsafeBufferPointer { buffer in
+            guard let address = buffer.baseAddress else { return nil }
+            return String(validatingCString: address)
+        }
+    }
 
+    private static func readCores() -> Int32? {
+        var cores: Int32 = 0
+        var size = MemoryLayout.size(ofValue: cores)
+        guard sysctlbyname("hw.physicalcpu_max", &cores, &size, nil, 0) == 0 else { return nil }
+        return cores
+    }
+}
+
+final class DebugOverlay: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
     private var labels: [NSTextField] = []
     private var visibleCount = 0
 
@@ -110,9 +135,9 @@ final class DebugOverlay: NSPanel {
         }
 
         label("CPU", 10, 10, 60)
-        label(Self.cpuName, 70, 10, 220, right: true)
+        label(DebugHardware.current.cpu, 70, 10, 220, right: true)
         label("GPU", 10, 29, 60)
-        label(Self.gpuName, 70, 29, 220, right: true)
+        label(DebugHardware.current.gpu, 70, 29, 220, right: true)
         label("CPU 사용", 10, 51, 80)
         label("\(data.cpu) (1코어 기준)", 90, 51, 200, right: true)
         label("RAM (RSS)", 10, 70, 80)

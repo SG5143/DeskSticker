@@ -154,7 +154,12 @@ extension WindowTests.DebugModeTests {
                 let fields = panel.contentView?.subviews.compactMap { $0 as? NSTextField } ?? []
                 let texts = fields.map { $0.stringValue }
                 #expect(texts.contains("CPU") && texts.contains("GPU"))
-                #expect(texts.contains { $0.hasSuffix("코어)") })
+                for (key, expected) in [("CPU", DebugHardware.current.cpu), ("GPU", DebugHardware.current.gpu)] {
+                    let title = try #require(fields.first { $0.stringValue == key })
+                    #expect(fields.contains {
+                        $0.frame.minY == title.frame.minY && $0.alignment == .right && $0.stringValue == expected
+                    })
+                }
                 #expect(texts.contains("CPU 사용") && texts.contains("\(debug.snapshot.cpu) (1코어 기준)"))
                 #expect(texts.contains { $0.contains(" MB / ") && $0.contains(" GB (") && $0.hasSuffix("%)") })
                 #expect(fields.contains { $0.stringValue == "1개" && $0.alignment == .right })
@@ -335,5 +340,37 @@ extension WindowTests.DebugModeTests {
             #expect(status.text == text)
             #expect(status.color == color)
         }
+    }
+}
+
+struct DebugHardwareTests {
+    @Test("CPU 모델과 물리 코어 수, GPU 모델을 표시한다")
+    func available() {
+        let info = DebugHardware(model: "Apple M4", cores: 10, gpuName: "Apple M4")
+        #expect(info.cpu == "Apple M4 (10코어)")
+        #expect(info.gpu == "Apple M4")
+    }
+
+    @Test("코어 수가 없거나 유효하지 않으면 모델명만 표시한다", arguments: [nil, 0, -1] as [Int32?])
+    func missingCores(_ cores: Int32?) {
+        let info = DebugHardware(model: "Apple M4", cores: cores, gpuName: "Apple M4")
+        #expect(info.cpu == "Apple M4")
+    }
+
+    @Test("전체 조회 실패 시 두 항목 모두 확인 불가로 표시한다")
+    func unavailable() {
+        let info = DebugHardware(model: nil, cores: nil, gpuName: nil)
+        #expect(info.cpu == "확인 불가")
+        #expect(info.gpu == "확인 불가")
+    }
+
+    @Test("CPU와 GPU 조회 실패는 각각 독립적으로 처리한다")
+    func partialFailure() {
+        let noGPU = DebugHardware(model: "Apple M4", cores: 10, gpuName: nil)
+        #expect(noGPU.cpu == "Apple M4 (10코어)")
+        #expect(noGPU.gpu == "확인 불가")
+        let noCPU = DebugHardware(model: nil, cores: 10, gpuName: "Apple M4")
+        #expect(noCPU.cpu == "확인 불가")
+        #expect(noCPU.gpu == "Apple M4")
     }
 }
