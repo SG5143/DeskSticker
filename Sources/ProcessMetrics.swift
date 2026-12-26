@@ -31,14 +31,15 @@ struct ProcessMetrics {
         }
 
         update(
-            time: ProcessInfo.processInfo.systemUptime, 
+            time: ProcessInfo.processInfo.systemUptime,
             total: total,
-            rss: result == KERN_SUCCESS ? info.resident_size : nil
-            )
+            rss: result == KERN_SUCCESS ? info.resident_size : nil,
+            capacity: Self.physicalMemory
+        )
     }
 
-    mutating func update(time: Double, total: Double?, rss: UInt64?) {
-        ram = rss.map { Self.memoryText(rss: $0, capacity: Self.physicalMemory) } ?? "측정 불가"
+    mutating func update(time: Double, total: Double?, rss: UInt64?, capacity: UInt64) {
+        ram = rss.map { Self.memoryText(rss: $0, capacity: capacity) } ?? "측정 불가"
 
         let last = previous
         previous = total.map { (time, $0) }

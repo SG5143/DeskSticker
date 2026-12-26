@@ -98,27 +98,6 @@ extension WindowTests {
 }
 
 extension WindowTests.DebugModeTests {
-    @Test("CPU 기준 시간, 다중 코어, RSS와 조회 실패를 구분한다")
-    func metrics() {
-        var value = ProcessMetrics()
-        value.update(time: 1, total: 2, rss: 10_000_000)
-        #expect(value.cpu == "측정 중")
-        #expect(value.ram.hasPrefix("10.0 MB / "))
-        let capacity: UInt64 = 24 * 1_073_741_824
-        #expect(ProcessMetrics.memoryText(rss: 20_000_000, capacity: capacity) == "20.0 MB / 24 GB (0.08%)")
-        #expect(ProcessMetrics.memoryText(rss: capacity / 2, capacity: capacity).hasSuffix("(50.00%)"))
-        #expect(ProcessMetrics.memoryText(rss: 10_000_000, capacity: 0) == "10.0 MB")
-        value.update(time: 3, total: 5, rss: nil)
-        #expect(value.cpu == "150.0%")
-        #expect(value.ram == "측정 불가")
-        value.update(time: 3, total: 6, rss: 1)
-        #expect(value.cpu == "측정 불가")
-        value.update(time: 4, total: nil, rss: 1)
-        #expect(value.cpu == "측정 불가")
-        value.update(time: 5, total: 7, rss: 1)
-        #expect(value.cpu == "측정 중")
-    }
-
     @Test("주 디스플레이에만 입력을 통과하는 패널을 하나만 표시하고 종료 시 측정을 해제한다")
     func overlay() async throws {
         let session = try await StickerSession()
@@ -340,37 +319,5 @@ extension WindowTests.DebugModeTests {
             #expect(status.text == text)
             #expect(status.color == color)
         }
-    }
-}
-
-struct DebugHardwareTests {
-    @Test("CPU 모델과 물리 코어 수, GPU 모델을 표시한다")
-    func available() {
-        let info = DebugHardware(model: "Apple M4", cores: 10, gpuName: "Apple M4")
-        #expect(info.cpu == "Apple M4 (10코어)")
-        #expect(info.gpu == "Apple M4")
-    }
-
-    @Test("코어 수가 없거나 유효하지 않으면 모델명만 표시한다", arguments: [nil, 0, -1] as [Int32?])
-    func missingCores(_ cores: Int32?) {
-        let info = DebugHardware(model: "Apple M4", cores: cores, gpuName: "Apple M4")
-        #expect(info.cpu == "Apple M4")
-    }
-
-    @Test("전체 조회 실패 시 두 항목 모두 확인 불가로 표시한다")
-    func unavailable() {
-        let info = DebugHardware(model: nil, cores: nil, gpuName: nil)
-        #expect(info.cpu == "확인 불가")
-        #expect(info.gpu == "확인 불가")
-    }
-
-    @Test("CPU와 GPU 조회 실패는 각각 독립적으로 처리한다")
-    func partialFailure() {
-        let noGPU = DebugHardware(model: "Apple M4", cores: 10, gpuName: nil)
-        #expect(noGPU.cpu == "Apple M4 (10코어)")
-        #expect(noGPU.gpu == "확인 불가")
-        let noCPU = DebugHardware(model: nil, cores: 10, gpuName: "Apple M4")
-        #expect(noCPU.cpu == "확인 불가")
-        #expect(noCPU.gpu == "Apple M4")
     }
 }

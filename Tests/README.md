@@ -31,7 +31,8 @@ swift test
 | 설정 복구 | `swift test --filter RecoveryTests` |
 | 스티커 고정과 우클릭 | `swift test --filter StickerLockTests` |
 | 애니메이션 일시 정지와 재생 | `swift test --filter PlaybackTests` |
-| 디버그 모드 | `swift test --filter DebugModeTests` |
+| CPU, RAM, FPS 계산과 하드웨어 표시 문구 (화면 없이 실행) | `swift test --filter 'DebugMetricsTests|DebugHardwareTests'` |
+| 디버그 오버레이와 재생 상태 (화면 필요) | `swift test --filter DebugModeTests` |
 | 이미 저장한 WebP 프레임 재사용 | `swift test --filter WebPCacheTests/cacheHit` |
 
 다른 테스트 이름은 `swift test list`로 확인할 수 있어요.

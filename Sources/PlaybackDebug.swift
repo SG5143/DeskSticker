@@ -14,10 +14,14 @@ enum PlaybackStatus: Equatable {
 @MainActor
 final class FrameMeter {
     private var updates = 0
-    private var started = ProcessInfo.processInfo.systemUptime
+    private var started: TimeInterval
     private(set) var fps: Int?
 
     private var lastGIFIndex: Int?
+
+    init(started: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        self.started = started
+    }
 
     func record() { updates += 1 }
 
@@ -27,15 +31,14 @@ final class FrameMeter {
         record()
     }
 
-    func reset() {
+    func reset(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         updates = 0
-        started = ProcessInfo.processInfo.systemUptime
+        started = now
         fps = nil
         lastGIFIndex = nil
     }
 
-    func sample() {
-        let now = ProcessInfo.processInfo.systemUptime
+    func sample(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         let elapsed = now - started
         guard elapsed >= 0.5 else { return }
         fps = Int((Double(updates) / elapsed).rounded())
