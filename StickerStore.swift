@@ -369,13 +369,20 @@ final class StickerStore {
         case automatic
     }
 
-    func save(_ layout: Layout, reason: SaveReason = .userChange) throws {
+    struct SaveResult: Sendable, Equatable {
+        // 직전 설정 복구 메뉴를 처음 표시해야 할 때만 참이다
+        let createdPrevious: Bool
+    }
+
+    @discardableResult
+    func save(_ layout: Layout, reason: SaveReason = .userChange) throws -> SaveResult {
         let data = try encode(layout)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let primary = try contents(current)
         let mirror = try contents(backup)
 
-        if primary == data && mirror == data { return }
+        if primary == data && mirror == data { return SaveResult(createdPrevious: false) }
+        var createdPrevious = false
 
         // 다음 실행 때 복구할 수 있도록 손상된 설정 보존
         if let primary {
@@ -385,15 +392,18 @@ final class StickerStore {
             }
             // 자동 저장은 사용자가 되돌릴 직전 설정을 그대로 둔다.
             if reason == .userChange, try encode(old.layout) != data {
-                if let prior = try contents(previous), try inspect(prior)?.complete != true {
+                let prior = try contents(previous)
+                if let prior, try inspect(prior)?.complete != true {
                     try preserve(prior, from: previous)
                 }
                 try primary.write(to: previous, options: .atomic)
+                createdPrevious = prior == nil
             }
         } else if mirror != nil || hasPrevious {
             throw CocoaError(.fileReadCorruptFile)
         }
         if primary != data { try data.write(to: current, options: .atomic) }
         if mirror != data { try data.write(to: backup, options: .atomic) }
+        return SaveResult(createdPrevious: createdPrevious)
     }
 }

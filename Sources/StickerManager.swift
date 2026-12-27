@@ -5,7 +5,20 @@ final class StickerManager: NSObject {
     let windows = StickerWindows()
     let store: StickerStore
     private let writer: LayoutWriter
-    private var lastSaveError: NSError?
+    private struct SaveErrorKey: Equatable {
+        let domain: String
+        let code: Int
+        let message: String
+
+        init(_ error: Error) {
+            let failure = error as NSError
+            domain = failure.domain
+            code = failure.code
+            message = failure.localizedDescription
+        }
+    }
+
+    private var lastSaveError: SaveErrorKey?
     var onSaveError: ((Error) -> Void)?
     private var saveState = LayoutSaveState()
     private let router = MouseEventRouter()
@@ -88,17 +101,15 @@ final class StickerManager: NSObject {
         }
     }
 
-    func handleSaveResult(_ result: Result<Bool, Error>) {
+    func handleSaveResult(_ result: Result<StickerStore.SaveResult, Error>) {
         switch result {
-        case .success(let createdPrevious):
+        case .success(let saved):
             lastSaveError = nil
-            if createdPrevious { onMenuChange?() }
+            if saved.createdPrevious { onMenuChange?() }
         case .failure(let error):
-            let failure = error as NSError
-            if let lastSaveError, lastSaveError.domain == failure.domain,
-                lastSaveError.code == failure.code,
-                lastSaveError.localizedDescription == failure.localizedDescription { return }
-            lastSaveError = failure
+            let key = SaveErrorKey(error)
+            guard lastSaveError != key else { return }
+            lastSaveError = key
             if let onSaveError { onSaveError(error) } else { report(error) }
         }
     }
@@ -123,7 +134,7 @@ final class StickerManager: NSObject {
             }
             refresh()
         }
-        try await writer.performAfterPendingSaves { try $0.save(layout) }
+        _ = try await writer.performAfterPendingSaves { try $0.save(layout) }
         lastSaveError = nil
         if let entry {
             windows.removeMissing(entry)

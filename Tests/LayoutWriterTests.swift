@@ -99,7 +99,7 @@ import Testing
         #expect(count == 1)
         manager.handleSaveResult(.failure(CocoaError(.fileWriteOutOfSpace)))
         #expect(count == 2)
-        manager.handleSaveResult(.success(false))
+        manager.handleSaveResult(.success(.init(createdPrevious: false)))
         manager.handleSaveResult(.failure(CocoaError(.fileWriteOutOfSpace)))
         #expect(count == 3)
     }
@@ -213,5 +213,61 @@ import Testing
         #expect(manager.ready && !manager.restoring)
         #expect(manager.windows.layout == env.layout)
         #expect(try env.store.read(env.store.previous) == env.empty)
+    }
+
+    @Test("직전 설정이 처음 생길 때만 저장 결과로 메뉴 갱신을 요청한다")
+    func previousCreated() async throws {
+        let env = try TestEnvironment()
+        let writer = LayoutWriter(root: env.store.root)
+        let manager = StickerManager(store: env.store)
+        var updates = 0
+        manager.onMenuChange = { updates += 1 }
+
+        func write(_ layout: Layout, _ reason: StickerStore.SaveReason) async throws -> Bool {
+            let result: Result<StickerStore.SaveResult, Error> = await withCheckedContinuation { continuation in
+                writer.save(layout, reason: reason) { continuation.resume(returning: $0) }
+            }
+            manager.handleSaveResult(result)
+            return try result.get().createdPrevious
+        }
+
+        let initial = try await write(env.empty, .userChange)
+        let automatic = try await write(env.layout, .automatic)
+        let unchanged = try await write(env.layout, .userChange)
+        #expect(!initial && !automatic && !unchanged)
+        #expect(updates == 0)
+        let created = try await write(env.empty, .userChange)
+        #expect(created)
+        #expect(try env.store.read(env.store.previous) == env.layout)
+        let replaced = try await write(env.layout, .userChange)
+        #expect(!replaced)
+        #expect(try env.store.read(env.store.previous) == env.empty)
+        #expect(updates == 1)
+    }
+
+    @Test("오류 종류와 설명만 비교하고 원본 오류의 부가 정보는 보관하지 않는다")
+    func errorIdentity() throws {
+        let env = try TestEnvironment()
+        let manager = StickerManager(store: env.store)
+        var alerts = 0
+        manager.onSaveError = { _ in alerts += 1 }
+        func report(_ domain: String, _ code: Int, _ message: String, extra: NSObject = NSObject()) {
+            let error = NSError(domain: domain, code: code,
+                userInfo: [NSLocalizedDescriptionKey: message, "extra": extra])
+            manager.handleSaveResult(.failure(error))
+        }
+        weak var retained: NSObject?
+        autoreleasepool {
+            let extra = NSObject()
+            retained = extra
+            report("one", 1, "A", extra: extra)
+        }
+        #expect(retained == nil)
+        report("one", 1, "A")
+        #expect(alerts == 1)
+        report("one", 1, "B")
+        report("one", 2, "B")
+        report("two", 2, "B")
+        #expect(alerts == 4)
     }
 }

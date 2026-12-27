@@ -90,4 +90,54 @@ struct LayoutWorkQueueTests {
             #expect(history(input) == history(output))
         }
     }
+
+    @Test("자동 저장 200건 사이의 사용자 변경을 기준으로 세 요청만 남긴다")
+    func exactMerge() throws {
+        var queue = LayoutWorkQueue()
+        for index in 0..<200 {
+            try queue.enqueue(save(index, automatic: index != 100))
+        }
+        #expect(queue.count == 3)
+        #expect(drain(&queue) == [99, 100, 199])
+    }
+
+    @Test("대기열이 가득 차도 마지막 자동 저장 교체는 앞선 요청을 밀어내지 않는다")
+    func replaceAtCapacity() throws {
+        var queue = LayoutWorkQueue()
+        let prefix = Array(0..<(LayoutWorkQueue.limit - 1))
+        for index in prefix { try queue.enqueue(save(index)) }
+        try queue.enqueue(save(100, automatic: true))
+        try queue.enqueue(save(101, automatic: true))
+        #expect(queue.count == LayoutWorkQueue.limit)
+        #expect(drain(&queue) == prefix + [101])
+    }
+
+    @Test("포화 상태에서 같은 사용자 변경을 줄인 뒤 인접한 자동 저장도 다시 합친다")
+    func mergeAfterCompaction() throws {
+        var queue = LayoutWorkQueue()
+        try queue.enqueue(save(0))
+        try queue.enqueue(save(1, automatic: true))
+        try queue.enqueue(save(1))
+        try queue.enqueue(save(2, automatic: true))
+        let suffix = Array(3..<LayoutWorkQueue.limit)
+        for index in suffix { try queue.enqueue(save(index)) }
+        #expect(drain(&queue) == [0, 2] + suffix)
+    }
+
+    @Test("조회 한도에 도달해도 저장은 가능하고 조회 처리 후 한도가 복구된다")
+    func operationCapacity() throws {
+        var queue = LayoutWorkQueue()
+        for _ in 0..<LayoutWorkQueue.operationLimit {
+            try queue.enqueue(.operation { _ in })
+        }
+        #expect(throws: LayoutWorkQueue.QueueError.busy) { try queue.enqueue(.operation { _ in }) }
+        try queue.enqueue(save(1, automatic: true))
+        guard case .operation = queue.next() else {
+            Issue.record("첫 조회 작업이 유지되어야 함")
+            return
+        }
+        try queue.enqueue(.operation { _ in })
+        try queue.enqueue(save(2, automatic: true))
+        #expect(drain(&queue).suffix(3) == [1, -1, 2])
+    }
 }

@@ -6,7 +6,7 @@ struct LayoutWorkQueue: Sendable {
     struct Save: Sendable {
         let layout: Layout
         let reason: StickerStore.SaveReason
-        let completion: @MainActor @Sendable (Result<Bool, Error>) -> Void
+        let completion: LayoutWriter.Completion
     }
 
     enum Job: Sendable {
@@ -76,7 +76,7 @@ struct LayoutWorkQueue: Sendable {
 
 @MainActor
 final class LayoutWriter {
-    typealias Completion = @MainActor @Sendable (Result<Bool, Error>) -> Void
+    typealias Completion = @MainActor @Sendable (Result<StickerStore.SaveResult, Error>) -> Void
 
     private struct Pending: Sendable {
         var work = LayoutWorkQueue()
@@ -128,11 +128,7 @@ final class LayoutWriter {
                 case .operation(let work):
                     work(store)
                 case .save(let request):
-                    let result = Result {
-                        let hadPrevious = store.hasPrevious
-                        try store.save(request.layout, reason: request.reason)
-                        return !hadPrevious && store.hasPrevious
-                    }
+                    let result = Result { try store.save(request.layout, reason: request.reason) }
                     DispatchQueue.main.async { [completion = request.completion] in completion(result) }
                 }
             }
