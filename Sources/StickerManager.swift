@@ -43,13 +43,12 @@ final class StickerManager: NSObject {
             return (layout, store.recoveryMessage)
         }
         recoveryMessage = message
-        await apply(layout)
+        windows.replace(with: layout)
+        await loadWindows()
     }
 
-    private func apply(_ layout: Layout) async {
+    private func loadWindows() async {
         restoring = true
-        ready = false
-        windows.replace(with: layout)
 
         // 읽지 못한 파일도 목록에 남겨 다시 연결할 수 있게 한다.
         ready = true
@@ -135,16 +134,20 @@ final class StickerManager: NSObject {
         if let entry {
             windows.removeMissing(entry)
         } else {
+            // 새 창을 만들기 전에 이전 창의 자동 배치 요청을 정리한다
             deferredSave = nil
+            windows.replace(with: layout)
         }
     }
 
     func remove(_ sticker: Sticker) {
+        guard ready else { return }
         windows.remove(sticker)
         changed()
     }
 
     @objc func toggleLevel() {
+        guard ready else { return }
         windows.toggleLevel()
         changed()
     }
@@ -157,6 +160,7 @@ final class StickerManager: NSObject {
     }
 
     func importFiles(_ urls: [URL], replacing entry: StickerEntry? = nil) async {
+        guard ready else { return }
         imports += 1
         onMenuChange?()
         defer {
@@ -251,28 +255,37 @@ final class StickerManager: NSObject {
     }
 
     @objc func restorePrevious() {
-        guard ready, !restoring, !cleaning, imports == 0 else { return }
-        restoring = true
-        onMenuChange?()
         Task {
-            defer {
-                restoring = false
-                onMenuChange?()
-            }
             do {
-                let revision = saveRevision
-                let layout = try await writer.perform { try $0.read($0.previous) }
-                guard revision == saveRevision, imports == 0 else { return }
-                let alert = NSAlert()
-                alert.messageText = "직전 설정으로 복구할까요?"
-                alert.informativeText =
-                    "스티커 \(layout.records.count)개의 구성과 위치, 크기, 고정 상태를 복구합니다. 현재 설정은 직전 설정으로 남습니다."
-                alert.addButton(withTitle: "복구")
-                alert.addButton(withTitle: "취소")
-                guard alert.runModal() == .alertFirstButtonReturn, revision == saveRevision else { return }
-                try await commit(layout)
-                await apply(layout)
+                try await restorePreviousLayout { layout in
+                    let alert = NSAlert()
+                    alert.messageText = "직전 설정으로 복구할까요?"
+                    alert.informativeText =
+                        "스티커 \(layout.records.count)개의 구성과 위치, 크기, 고정 상태를 복구합니다. 현재 설정은 직전 설정으로 남습니다."
+                    alert.addButton(withTitle: "복구")
+                    alert.addButton(withTitle: "취소")
+                    return alert.runModal() == .alertFirstButtonReturn
+                }
             } catch { report(error) }
         }
+    }
+
+    func restorePreviousLayout(confirm: (Layout) -> Bool) async throws {
+        guard ready, !restoring, !cleaning, imports == 0, !windows.editingPlacement else { return }
+        let revision = saveRevision
+        restoring = true
+        onMenuChange?()
+        defer {
+            restoring = false
+            onMenuChange?()
+        }
+        let layout = try await writer.perform { try $0.read($0.previous) }
+        // 조회 중이나 확인 창이 열린 사이에 변경된 항목을 덮어쓰지 않는다
+        func unchanged() -> Bool {
+            revision == saveRevision && imports == 0 && !windows.editingPlacement
+        }
+        guard unchanged(), confirm(layout), unchanged() else { return }
+        try await commit(layout)
+        await loadWindows()
     }
 }

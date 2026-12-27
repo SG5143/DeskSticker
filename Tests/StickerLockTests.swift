@@ -6,6 +6,33 @@ import Testing
 extension WindowTests {
     @Suite("고정과 우클릭")
     @MainActor struct StickerLockTests {
+        @Test("크기 조절 중에는 복구하지 않고 복구 확정 후에는 이전 창의 입력을 막는다")
+        func protectEditing() async throws {
+            let session = try await StickerSession()
+            defer { session.close() }
+            let view = try session.add()
+            let manager = session.manager
+            view.corner = .zero
+            try await manager.restorePreviousLayout { _ in
+                Issue.record("크기 조절 중에는 복구 확인을 요청하면 안 됨")
+                return false
+            }
+            view.corner = nil
+            var attempted = false
+            manager.onMenuChange = { [weak manager] in
+                guard let manager, !manager.ready, !attempted else { return }
+                attempted = true
+                view.lock()
+                view.removeSticker()
+                #expect(!view.locked)
+                #expect(view.optionsMenu() == nil)
+                #expect(manager.windows.entries.first?.view === view)
+            }
+            try await manager.restorePreviousLayout { _ in true }
+            #expect(attempted)
+            #expect(manager.windows.entries.isEmpty)
+        }
+
         @Test("고정하면 클릭이 통과하고 해제하면 다시 받는다")
         func clickThrough() async throws {
             let session = try await StickerSession()

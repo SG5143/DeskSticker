@@ -1,63 +1,117 @@
 import Foundation
 import os
 
-// 창 상태는 메인에서 복사하고 파일 작업은 요청 순서대로 실행한다
+// 파일 작업은 저장을 합칠 수 없는 경계다. 먼저 들어온 작업의 순서를 유지한다
+struct LayoutWorkQueue: Sendable {
+    struct Save: Sendable {
+        let layout: Layout
+        let reason: StickerStore.SaveReason
+        let completion: @MainActor @Sendable (Result<Bool, Error>) -> Void
+    }
+
+    enum Job: Sendable {
+        case save(Save)
+        case operation(@Sendable (StickerStore) -> Void)
+
+        var save: Save? {
+            if case .save(let request) = self { return request }
+            return nil
+        }
+    }
+
+    static let limit = 32
+    // 파일 작업 7건이 저장을 8개 구간으로 나눠도 25건 중 최소 4건은 연속된다
+    static let operationLimit = (limit - 1) / 4
+    private var jobs: [Job] = []
+    private var operations = 0
+    var count: Int { jobs.count }
+
+    mutating func enqueue(_ job: Job) throws {
+        if case .operation = job, operations == Self.operationLimit { throw QueueError.busy }
+        if job.save?.reason == .automatic, jobs.last?.save?.reason == .automatic {
+            jobs[jobs.count - 1] = job
+            return
+        }
+        if count == Self.limit {
+            try compactSaves()
+            if job.save?.reason == .automatic, jobs.last?.save?.reason == .automatic {
+                jobs.removeLast()
+            }
+        }
+        if case .operation = job { operations += 1 }
+        jobs.append(job)
+    }
+
+    mutating func next() -> Job? {
+        guard !jobs.isEmpty else { return nil }
+        let job = jobs.removeFirst()
+        if case .operation = job { operations -= 1 }
+        return job
+    }
+
+    // 같은 구간에서 뒤의 사용자 변경과 직전 상태가 확정되는 경우만 줄인다
+    private mutating func compactSaves() throws {
+        var consecutive = 0
+        for end in jobs.indices {
+            consecutive = jobs[end].save == nil ? 0 : consecutive + 1
+            guard consecutive == 4 else { continue }
+            let user = jobs[end].save?.reason == .automatic ? end - 1 : end
+            let unchanged = jobs[user].save?.layout == jobs[user - 1].save?.layout
+            let removed = unchanged ? user : end - 3
+            jobs.remove(at: removed)
+            if removed > 0, removed < count, jobs[removed - 1].save?.reason == .automatic,
+                jobs[removed].save?.reason == .automatic {
+                jobs.remove(at: removed - 1)
+            }
+            return
+        }
+        throw QueueError.busy
+    }
+
+    enum QueueError: LocalizedError {
+        case busy
+        var errorDescription: String? { "설정 작업이 밀려 있습니다. 잠시 후 다시 시도해 주세요." }
+    }
+}
+
 @MainActor
 final class LayoutWriter {
     typealias Completion = @MainActor @Sendable (Result<Bool, Error>) -> Void
 
-    private struct Request: Sendable {
-        let layout: Layout
-        let reason: StickerStore.SaveReason
-        let completion: Completion
-    }
-
     private struct Pending: Sendable {
-        static let limit = 32
-        var requests: [Request] = []
+        var work = LayoutWorkQueue()
         var running = false
-
-        mutating func append(_ request: Request) {
-            if request.reason == .automatic, requests.last?.reason == .automatic {
-                requests[requests.count - 1] = request
-                return
-            }
-            if requests.count == Self.limit {
-                // 연속 자동 저장은 이미 합쳤으므로 마지막 두 건 중 하나는 사용자 변경이다
-                let user = requests.count - (requests.last?.reason == .automatic ? 2 : 1)
-                let before = user - 1
-                let removed: Int
-                if requests[user].layout == requests[before].layout {
-                    // 동일한 상태를 다시 저장해도 직전 설정은 바뀌지 않는다
-                    removed = user
-                } else {
-                    // 이 두 건이 현재와 직전 설정을 모두 결정하므로 그 앞의 중간 상태만 생략한다
-                    removed = before - 1
-                }
-                requests.remove(at: removed)
-                if removed < requests.count, requests[removed].reason == .automatic,
-                    requests[removed - 1].reason == .automatic {
-                    requests.remove(at: removed - 1)
-                }
-            }
-            if request.reason == .automatic, requests.last?.reason == .automatic {
-                requests.removeLast()
-            }
-            requests.append(request)
-        }
     }
 
     private let queue = DispatchQueue(label: "DeskSticker.layout", qos: .userInitiated)
-    private var pending = OSAllocatedUnfairLock(initialState: Pending())
+    private let pending = OSAllocatedUnfairLock(initialState: Pending())
     private let root: URL
 
     init(root: URL) { self.root = root }
 
     // 완료 알림은 실제 기록한 요청에만 전달한다
     func save(_ layout: Layout, reason: StickerStore.SaveReason, completion: @escaping Completion) {
-        let request = Request(layout: layout, reason: reason, completion: completion)
-        let start = pending.withLock { state in
-            state.append(request)
+        do {
+            try submit(.save(.init(layout: layout, reason: reason, completion: completion)))
+        } catch { completion(.failure(error)) }
+    }
+
+    // 종료와 동기 테스트에서만 사용한다
+    func flush() { queue.sync {} }
+
+    func perform<T: Sendable>(_ work: @escaping @Sendable (StickerStore) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            do {
+                try submit(.operation { store in
+                    continuation.resume(with: Result { try work(store) })
+                })
+            } catch { continuation.resume(throwing: error) }
+        }
+    }
+
+    private func submit(_ job: LayoutWorkQueue.Job) throws {
+        let start = try pending.withLock { state in
+            try state.work.enqueue(job)
             guard !state.running else { return false }
             state.running = true
             return true
@@ -65,33 +119,22 @@ final class LayoutWriter {
         guard start else { return }
         queue.async { [root, pending] in
             let store = StickerStore(root: root)
-            while let request = pending.withLock({ state -> Request? in
-                guard !state.requests.isEmpty else {
-                    state.running = false
-                    return nil
-                }
-                return state.requests.removeFirst()
+            while let next = pending.withLock({ state in
+                let job = state.work.next()
+                state.running = job != nil
+                return job
             }) {
-                let result = Result {
-                    let hadPrevious = store.hasPrevious
-                    try store.save(request.layout, reason: request.reason)
-                    return !hadPrevious && store.hasPrevious
+                switch next {
+                case .operation(let work):
+                    work(store)
+                case .save(let request):
+                    let result = Result {
+                        let hadPrevious = store.hasPrevious
+                        try store.save(request.layout, reason: request.reason)
+                        return !hadPrevious && store.hasPrevious
+                    }
+                    DispatchQueue.main.async { [completion = request.completion] in completion(result) }
                 }
-                let completion = request.completion
-                DispatchQueue.main.async { completion(result) }
-            }
-        }
-    }
-
-    // 종료와 동기 테스트에서만 사용한다
-    func flush() { queue.sync {} }
-
-    func perform<T: Sendable>(_ work: @escaping @Sendable (StickerStore) throws -> T) async throws -> T {
-        // 앞선 저장 묶음을 닫아 이후 요청이 조회나 복구보다 먼저 실행되지 않게 한다
-        pending = OSAllocatedUnfairLock(initialState: Pending())
-        return try await withCheckedThrowingContinuation { continuation in
-            queue.async { [root] in
-                continuation.resume(with: Result { try work(StickerStore(root: root)) })
             }
         }
     }

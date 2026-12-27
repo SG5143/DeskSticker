@@ -57,7 +57,7 @@ final class Sticker: NSImageView {
     override func menu(for event: NSEvent) -> NSMenu? { optionsMenu() }
 
     func optionsMenu() -> NSMenu? {
-        guard let owner else { return nil }
+        guard let owner, owner.ready else { return nil }
         let options = NSMenu()
         options.autoenablesItems = false
         options.action("스티커 추가하기", owner, #selector(StickerManager.openFile))
@@ -77,6 +77,7 @@ final class Sticker: NSImageView {
     @objc func removeSticker() { owner?.remove(self) }
 
     @objc func lock() {
+        guard owner?.ready != false else { return }
         locked.toggle()
         if locked { finishEditing() }
         owner?.changed()
@@ -116,10 +117,12 @@ final class Sticker: NSImageView {
     }
 
     @objc func editSize() {
+        guard owner?.ready != false else { return }
         if box.isHidden { beginEditing() } else { finishEditing() }
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard owner?.ready != false else { return }
         guard !locked, let window else { return }
         start = NSEvent.mouseLocation
         initial = window.frame
@@ -139,6 +142,7 @@ final class Sticker: NSImageView {
     }
 
     func drag(to point: CGPoint) {
+        guard owner?.ready != false else { return }
         let dx = point.x - start.x
         let dy = point.y - start.y
         guard !locked, let corner else { return }

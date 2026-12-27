@@ -208,6 +208,10 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         owner?.save()
     }
 
+    var editingPlacement: Bool {
+        timers.drag?.isValid == true || entries.contains { $0.view?.corner != nil }
+    }
+
     func beginUserDrag(_ view: Sticker) {
         guard let start = view.window?.frame else { return }
         timers.drag?.invalidate()

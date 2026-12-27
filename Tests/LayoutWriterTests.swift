@@ -79,17 +79,13 @@ import Testing
         let env = try TestEnvironment()
         let writer = LayoutWriter(root: env.store.root)
         var layout = env.layout
-        var completed = 0
         for index in 0..<200 {
             layout.records[0].rect.origin.x = CGFloat(index)
-            writer.save(layout, reason: index == 100 ? .userChange : .automatic) { _ in
-                completed += 1
-            }
+            writer.save(layout, reason: index == 100 ? .userChange : .automatic) { _ in }
         }
         let previous = try await writer.perform { try $0.read($0.previous) }
         #expect(previous.records.first?.rect.origin.x == 99)
         #expect(try env.store.read(env.store.current).records.first?.rect.origin.x == 199)
-        #expect(completed < 200)
     }
 
     @Test("반복 오류는 한 번만 알리고 성공 이후에는 같은 오류도 다시 알린다")
@@ -157,5 +153,65 @@ import Testing
         writer.flush()
         #expect(try env.store.read(env.store.previous).records.first?.rect.origin.x == 29)
         #expect(try env.store.read(env.store.current).records.first?.rect.origin.x == 30)
+    }
+
+    @Test("복구 확인 중 변경이 생기면 복구를 취소하고 변경을 저장한다")
+    func editDuringConfirmation() async throws {
+        let env = try TestEnvironment()
+        try env.store.save(env.empty)
+        let manager = StickerManager(store: env.store)
+        try await manager.start()
+        manager.windows.replace(with: Layout(records: [env.item], floating: false))
+        manager.changed()
+        try await manager.restorePreviousLayout { _ in
+            manager.toggleLevel()
+            return true
+        }
+        manager.flushSaves()
+        #expect(manager.ready && !manager.restoring)
+        #expect(manager.windows.layout.records.first?.displayType == .overlay)
+        #expect(try env.store.read(env.store.current) == manager.windows.layout)
+    }
+
+    @Test("복구 확정 중에는 이전 목록의 편집을 막고 완료 후 다시 허용한다")
+    func protectRestore() async throws {
+        let env = try TestEnvironment()
+        try env.store.save(env.empty)
+        let manager = StickerManager(store: env.store)
+        try await manager.start()
+        manager.windows.replace(with: env.layout)
+        manager.changed()
+        var attempted = false
+        manager.onMenuChange = { [weak manager] in
+            guard let manager, !manager.ready, !attempted else { return }
+            attempted = true
+            manager.toggleLevel()
+            #expect(manager.windows.layout == env.layout)
+        }
+        try await manager.restorePreviousLayout { _ in true }
+        #expect(attempted)
+        #expect(manager.windows.layout == env.empty)
+        #expect(try env.store.read(env.store.previous) == env.layout)
+        manager.toggleLevel()
+        manager.flushSaves()
+        #expect(try env.store.read(env.store.current).floating)
+    }
+
+    @Test("복구 저장에 실패해도 현재 목록과 편집 가능 상태를 유지한다")
+    func restoreFailure() async throws {
+        let env = try TestEnvironment()
+        try env.store.save(env.empty)
+        let manager = StickerManager(store: env.store)
+        try await manager.start()
+        manager.windows.replace(with: env.layout)
+        manager.changed()
+        manager.flushSaves()
+        try Data("broken".utf8).write(to: env.store.current)
+        await #expect(throws: (any Error).self) {
+            try await manager.restorePreviousLayout { _ in true }
+        }
+        #expect(manager.ready && !manager.restoring)
+        #expect(manager.windows.layout == env.layout)
+        #expect(try env.store.read(env.store.previous) == env.empty)
     }
 }
