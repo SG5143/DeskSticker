@@ -287,4 +287,72 @@ struct RecoveryTests {
         #expect(!result.floating)
         #expect(try Data(contentsOf: store.previous) == previous)
     }
+
+    private func writeLegacy(_ record: Record, to file: URL, extra: [Any] = []) throws {
+        var row = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        row.removeValue(forKey: "displayType")
+        try JSONSerialization.data(withJSONObject: [
+            "version": 1, "records": [row] + extra
+        ] as [String: Any]).write(to: file)
+    }
+
+    @Test("이전 기본값 복구 시 새 형식에서 가져온 항목의 표시 유형을 유지한다", arguments: [true, false])
+    func mixedVersions(_ floating: Bool) throws {
+        var b = env.item.replacingPath(with: "/b")
+        b.displayType = floating ? .desktop : .overlay
+        try writeLegacy(env.item, to: store.current, extra: [["path": b.path]])
+        try JSONEncoder().encode(Layout(records: [b], floating: floating)).write(to: store.backup)
+        for _ in 0..<2 {
+            let layout = try #require(try store.restore())
+            #expect(layout.records.map(\.displayType) == [DisplayType(floating: floating), b.displayType])
+            #expect(layout.floating == floating)
+        }
+    }
+
+    @Test("이전 백업에서 위치를 가져오고 직전 설정에서 표시 유형만 보완한다")
+    func recoverTypeOnly() throws {
+        let a = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env.item))
+        var b = env.item.replacingPath(with: "/b")
+        try damaged([["path": b.path], a], at: store.current)
+        try writeLegacy(b, to: store.backup)
+        b.displayType = .overlay
+        b.locked.toggle()
+        b.rect.origin.x = 812
+        try JSONEncoder().encode(Layout(records: [b], floating: false)).write(to: store.previous)
+        let layout = try #require(try store.restore())
+        let restored = try #require(layout.records.first)
+        #expect(restored.displayType == .overlay)
+        #expect(restored.rect == env.item.rect)
+        #expect(restored.locked == env.item.locked)
+        #expect(layout.records.last == env.item)
+        #expect(try store.read(store.backup) == layout)
+    }
+
+    @Test("직전 설정에서 기본값을 보완해도 중간에 삽입한 명시적 유형은 유지한다")
+    func preserveInsertedType() throws {
+        var b = env.item.replacingPath(with: "/b")
+        b.displayType = .overlay
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(b))
+        try writeLegacy(env.item, to: store.current, extra: [["path": b.path]])
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "records": [encoded]
+        ] as [String: Any]).write(to: store.backup)
+        try JSONEncoder().encode(env.empty).write(to: store.previous)
+        let result = try #require(try store.restore())
+        #expect(result.records.map(\.displayType) == [.desktop, .overlay])
+        #expect(try store.read(store.current) == result)
+    }
+
+    @Test("표시 유형이 확인되지 않은 경로가 직전 설정에 중복되면 임의로 연결하지 않는다")
+    func ambiguousType() throws {
+        let a = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env.item))
+        var b = env.item.replacingPath(with: "/b")
+        try damaged([a, ["path": b.path]], at: store.current)
+        try writeLegacy(b, to: store.backup)
+        b.displayType = .overlay
+        try JSONEncoder().encode(Layout(records: [b, b], floating: true)).write(to: store.previous)
+        let result = try #require(try store.restore())
+        #expect(result.records.map(\.displayType) == [.desktop, .desktop])
+        #expect(store.recoveryMessage != nil)
+    }
 }

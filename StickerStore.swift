@@ -88,76 +88,104 @@ final class StickerStore {
         // 손상된 행의 원래 순서와 남아 있는 경로를 보관한다
         var gaps: [Int: String] = [:]
 
-        var missingDefaultVersion: Int?
+        var missingDefault = false
+        // 유형이 불확실한 항목은 layout.records의 인덱스로 추적한다
+        var unresolvedTypes = Set<Int>()
 
         var skipped: Int { gaps.count }
-        var complete: Bool { gaps.isEmpty && missingDefaultVersion == nil }
+        var complete: Bool { gaps.isEmpty && !missingDefault && unresolvedTypes.isEmpty }
 
         // 경로가 사라진 행은 정상 사본의 나머지 순서가 일치할 때만 위치로 찾는다
-        private func aligned(with source: Candidate) -> Bool {
-            let fallback = source.layout.records
+        private func hasMatchingOrder(with source: Candidate) -> Bool {
+            let sourceRecords = source.layout.records
             guard source.complete, gaps.values.contains(""),
-                fallback.count == layout.records.count + skipped else { return false }
+                sourceRecords.count == layout.records.count + skipped else { return false }
             var current = layout.records.makeIterator()
-            for (index, item) in fallback.enumerated() {
+            for (index, item) in sourceRecords.enumerated() {
                 let path = gaps[index] ?? current.next()?.path
                 if path != "" && path != item.path { return false }
             }
             return true
         }
 
-        // 손상된 경로만 색인하고, 어느 쪽에서든 중복되면 연결하지 않는다
-        private func matches(in source: Candidate) -> [Int: Int] {
-            let fallback = source.layout.records
-            let usePosition = aligned(with: source)
-            var targets = [String: Int]()
-            var duplicates = Set<String>()
-            for (index, path) in gaps {
-                if path.isEmpty && !usePosition { continue }
-                let key = path.isEmpty ? fallback[index].path : path
-                if targets.updateValue(index, forKey: key) != nil { duplicates.insert(key) }
-            }
-            guard !targets.isEmpty else { return [:] }
-            for path in duplicates { targets.removeValue(forKey: path) }
-            for item in layout.records { targets.removeValue(forKey: item.path) }
-            for path in source.gaps.values { targets.removeValue(forKey: path) }
-
-            var result = [Int: Int]()
-            for (index, item) in fallback.enumerated() {
-                guard let target = targets[item.path] else { continue }
-                if result[target] == nil {
-                    result[target] = index
-                } else {
-                    result.removeValue(forKey: target)
-                    targets.removeValue(forKey: item.path)
-                }
-            }
-            return result
+        // 손상 행은 원래 행 번호로, 유형만 필요한 항목은 현재 목록의 인덱스로 찾는다
+        private enum Target: Hashable {
+            case row(Int)
+            case displayType(Int)
         }
 
-        func fillingGaps(from source: Candidate) -> Candidate {
-            let replacements = matches(in: source)
-            let restoreDefault = missingDefaultVersion != nil && source.missingDefaultVersion == nil
-            guard !replacements.isEmpty || restoreDefault else { return self }
+        private func replacementIndices(in source: Candidate) -> [Target: Int] {
+            let sourceRecords = source.layout.records
+            let usePosition = hasMatchingOrder(with: source)
+            var targetByPath = [String: Target]()
+            var duplicatePaths = Set<String>()
+            func register(_ path: String, _ target: Target) {
+                if targetByPath.updateValue(target, forKey: path) != nil { duplicatePaths.insert(path) }
+            }
+            for (row, path) in gaps {
+                if path.isEmpty && !usePosition { continue }
+                register(path.isEmpty ? sourceRecords[row].path : path, .row(row))
+            }
+            for index in unresolvedTypes {
+                register(layout.records[index].path, .displayType(index))
+            }
+            guard !targetByPath.isEmpty else { return [:] }
+            for path in duplicatePaths { targetByPath.removeValue(forKey: path) }
+            for (index, item) in layout.records.enumerated() where !unresolvedTypes.contains(index) {
+                targetByPath.removeValue(forKey: item.path)
+            }
+            for path in source.gaps.values { targetByPath.removeValue(forKey: path) }
 
-            var records = [Record]()
-            records.reserveCapacity(layout.records.count + replacements.count)
-            var current = layout.records.makeIterator()
-            var remaining = gaps
-            for index in 0..<(layout.records.count + skipped) {
-                if let match = replacements[index] {
-                    records.append(source.layout.records[match])
-                    remaining.removeValue(forKey: index)
-                } else if gaps[index] == nil, let item = current.next() {
-                    records.append(item)
+            var sourceIndexByTarget = [Target: Int]()
+            for (index, item) in sourceRecords.enumerated() {
+                guard let target = targetByPath[item.path] else { continue }
+                if sourceIndexByTarget.updateValue(index, forKey: target) != nil {
+                    sourceIndexByTarget.removeValue(forKey: target)
+                    targetByPath.removeValue(forKey: item.path)
                 }
             }
+            return sourceIndexByTarget
+        }
+
+        func recovering(from source: Candidate) -> Candidate {
+            let replacements = replacementIndices(in: source)
+            let restoreDefault = missingDefault && !source.missingDefault
+            guard !replacements.isEmpty || restoreDefault else { return self }
             let floating = restoreDefault ? source.layout.floating : layout.floating
-            if missingDefaultVersion == 1 {
-                for index in records.indices { records[index].displayType = DisplayType(floating: floating) }
+            var records = [Record]()
+            records.reserveCapacity(layout.records.count + min(skipped, replacements.count))
+            var remainingGaps = gaps
+            var remainingTypes = Set<Int>()
+            var currentIndex = 0
+            for row in 0..<(layout.records.count + skipped) {
+                if gaps[row] != nil {
+                    guard let match = replacements[.row(row)] else { continue }
+                    var item = source.layout.records[match]
+                    if source.unresolvedTypes.contains(match) {
+                        item.displayType = DisplayType(floating: floating)
+                        remainingTypes.insert(records.count)
+                    }
+                    records.append(item)
+                    remainingGaps.removeValue(forKey: row)
+                    continue
+                }
+                var item = layout.records[currentIndex]
+                if unresolvedTypes.contains(currentIndex) {
+                    if restoreDefault {
+                        item.displayType = DisplayType(floating: floating)
+                    } else if let match = replacements[.displayType(currentIndex)],
+                        !source.unresolvedTypes.contains(match) {
+                        item.displayType = source.layout.records[match].displayType
+                    } else {
+                        remainingTypes.insert(records.count)
+                    }
+                }
+                records.append(item)
+                currentIndex += 1
             }
             return Candidate(layout: Layout(records: records, floating: floating),
-                gaps: remaining, missingDefaultVersion: restoreDefault ? nil : missingDefaultVersion)
+                gaps: remainingGaps, missingDefault: missingDefault && !restoreDefault,
+                unresolvedTypes: remainingTypes)
         }
     }
 
@@ -231,7 +259,8 @@ final class StickerStore {
         }
         return Candidate(
             layout: Layout(records: records, floating: floating), gaps: gaps,
-            missingDefaultVersion: flag == nil ? header.version : nil)
+            missingDefault: flag == nil,
+            unresolvedTypes: header.version == 1 && flag == nil ? Set(records.indices) : [])
     }
 
     private func decodeRow(
@@ -277,7 +306,7 @@ final class StickerStore {
     private static func choose(_ current: Candidate?, copy: Candidate?, allowEmpty: Bool) -> Candidate? {
         guard let copy else { return current }
         if let current, !current.layout.records.isEmpty {
-            return current.fillingGaps(from: copy)
+            return current.recovering(from: copy)
         }
         if copy.layout.records.isEmpty && (!allowEmpty || !copy.complete) { return current }
         return copy
