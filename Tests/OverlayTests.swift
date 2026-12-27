@@ -63,7 +63,7 @@ struct OverlayTests {
 
 extension WindowTests {
     @MainActor
-    @Suite("데스크톱 스티커와 오버레이 동시 사용")
+    @Suite("스티커와 오버레이 동시 사용")
     struct OverlayWindowTests {
         @Test("같은 이미지의 두 창을 따로 편집하고 재시작해도 각 표시 유형이 유지된다")
         func coexist() async throws {

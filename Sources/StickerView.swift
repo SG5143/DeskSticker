@@ -58,15 +58,15 @@ final class Sticker: NSImageView {
     override func menu(for event: NSEvent) -> NSMenu? { optionsMenu() }
 
     func optionsMenu() -> NSMenu? {
-        guard let owner, owner.ready, entry?.passesThrough == false else { return nil }
+        guard let owner, owner.ready, let entry, !entry.passesThrough else { return nil }
         let options = NSMenu()
         options.autoenablesItems = false
-        options.action("데스크톱 스티커 추가하기", owner, #selector(StickerManager.openFile))
-        options.action("작업 오버레이 추가하기", owner, #selector(StickerManager.openOverlay))
-        options.action("스티커 삭제하기", self, #selector(removeSticker))
+        options.addImageActions(for: owner)
+        let type = entry.record.displayType.menuTitle
+        options.action("\(type) 삭제하기", self, #selector(removeSticker))
         options.addItem(.separator())
         addDisplayActions(to: options)
-        options.action("스티커 크기변경", self, #selector(editSize), checked: !box.isHidden)
+        options.action("\(type) 크기 변경", self, #selector(editSize), checked: !box.isHidden)
         options.items.last?.isEnabled = !locked
         return options
     }
@@ -74,8 +74,8 @@ final class Sticker: NSImageView {
     func addDisplayActions(to menu: NSMenu) {
         guard let entry else { return }
         let overlay = entry.record.displayType == .overlay
-        menu.action(overlay ? "데스크톱 스티커로 전환" : "작업 오버레이로 전환",
-                    self, #selector(switchDisplayType))
+        let target: DisplayType = overlay ? .desktop : .overlay
+        menu.action("\(target.menuTitle)로 전환", self, #selector(switchDisplayType))
         if overlay {
             menu.action("오버레이 편집", self, #selector(toggleOverlayEditing), checked: entry.editingOverlay)
             menu.items.last?.toolTip = "끄면 좌우 클릭이 뒤쪽 창으로 전달됩니다. 이동하려면 고정도 해제하세요."

@@ -56,7 +56,7 @@ print(file.path)  // 터미널에서 실제 저장 위치 확인
 
 - **창을 띄우는 테스트**는 `WindowTests`에 추가하세요. 창이 서로 가리지 않도록 하나씩 실행돼요. `StickerSession`을 만든 뒤 `defer { session.close() }`를 넣으면 테스트가 끝날 때 창과 메뉴가 정리돼요.
 - **테스트용 이미지**는 `StickerFactory`에서 가져오세요. WebP는 준비된 파일을 쓰고 PNG와 GIF는 임시 폴더에 만들어요.
-- **재생 중인 창이 필요할 때**는 `try session.add(file, displayType: .overlay)`로 일반 앱 창 위에 띄우세요. 기본값인 데스크톱 스티커는 다른 창에 가려지면 재생이 멈춰요.
+- **재생 중인 창이 필요할 때**는 `try session.add(file, displayType: .overlay)`로 일반 앱 창 위에 띄우세요. 기본값인 스티커는 다른 창에 가려지면 재생이 멈춰요.
 - **결과를 기다려야 할 때**는 `waitFor`를 쓰세요. 예를 들어 GIF 재생이 시작될 때까지 기다리려면 아래처럼 작성해요.
 
 ```swift

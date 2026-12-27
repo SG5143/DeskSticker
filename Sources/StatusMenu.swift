@@ -1,6 +1,20 @@
 import Cocoa
 
+extension DisplayType {
+    var menuTitle: String {
+        switch self {
+        case .desktop: return "스티커"
+        case .overlay: return "오버레이"
+        }
+    }
+}
+
 extension NSMenu {
+    func addImageActions(for manager: StickerManager) {
+        action("\(DisplayType.desktop.menuTitle) 추가하기", manager, #selector(StickerManager.openFile))
+        action("\(DisplayType.overlay.menuTitle) 추가하기", manager, #selector(StickerManager.openOverlay))
+    }
+
     func action(_ title: String, _ target: AnyObject, _ selector: Selector, checked: Bool = false) {
         let entry = addItem(withTitle: title, action: selector, keyEquivalent: "")
         entry.target = target
@@ -18,7 +32,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     init(manager: StickerManager) {
         self.manager = manager
         super.init()
-        status.button?.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: "바탕화면 스티커")
+        status.button?.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: "DeskSticker")
         status.button?.toolTip = "DeskSticker"
         refresh()
 
@@ -41,14 +55,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if manager.cleaning {
             menu.addItem(withTitle: "보관 이미지 정리 중", action: nil, keyEquivalent: "")
         } else {
-            menu.action("데스크톱 스티커 추가하기", manager, #selector(StickerManager.openFile))
-            menu.action("작업 오버레이 추가하기", manager, #selector(StickerManager.openOverlay))
+            menu.addImageActions(for: manager)
         }
 
         let items = NSMenu(title: "항목 관리")
         for (index, entry) in manager.windows.entries.enumerated() {
             guard let view = entry.view else { continue }
-            let type = entry.record.displayType == .overlay ? "오버레이" : "데스크톱"
+            let type = entry.record.displayType.menuTitle
             let title = "\(index + 1). \(entry.name) (\(type))"
             let item = items.addItem(withTitle: title, action: nil, keyEquivalent: "")
             let actions = NSMenu(title: title)
@@ -57,8 +70,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         if !items.items.isEmpty {
             items.addItem(.separator())
-            let bulk = manager.windows.nextBulkType == .overlay
-                ? "모두 작업 오버레이로 전환" : "모두 데스크톱 스티커로 전환"
+            let bulk = "모두 \(manager.windows.nextBulkType.menuTitle)로 전환"
             items.action(bulk, manager, #selector(StickerManager.toggleLevel))
             menu.addItem(withTitle: items.title, action: nil, keyEquivalent: "").submenu = items
         }
