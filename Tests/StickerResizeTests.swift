@@ -55,7 +55,8 @@ extension WindowTests {
         func webPResolution() async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let view = try session.add(StickerFactory.webP())
+            // 다른 앱 창에 가려지면 애니메이션과 해상도 갱신이 함께 멈춘다
+            let view = try session.add(StickerFactory.webP(), displayType: .overlay)
             let panel = try #require(view.window)
             for width in [80, 220, 100] {
                 panel.setContentSize(NSSize(width: width, height: width / 2))

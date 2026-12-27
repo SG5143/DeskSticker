@@ -9,6 +9,7 @@ bin_dir=$(swift build -c release --show-bin-path)
 app=DeskSticker.app/Contents
 mkdir -p "$app/MacOS"
 cp Info.plist "$app/"
+
 # 실행 중인 파일을 직접 덮어쓰지 않고 새 파일로 교체한다.
 install -m 755 "$bin_dir/DeskSticker" "$app/MacOS/DeskSticker.new"
 mv -f "$app/MacOS/DeskSticker.new" "$app/MacOS/DeskSticker"

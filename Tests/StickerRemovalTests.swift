@@ -27,7 +27,7 @@ extension WindowTests {
             session.manager.toggleLevel()
             let keep = try session.add()
             let remove = try session.add()
-            #expect(keep.window?.level == session.windows.level)
+            #expect(keep.window?.level == DisplayType.desktop.windowLevel)
             session.manager.toggleLevel()
             #expect(keep.window?.level == .floating)
             #expect(remove.window?.level == .floating)

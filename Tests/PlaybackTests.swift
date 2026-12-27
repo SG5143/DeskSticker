@@ -10,7 +10,7 @@ extension WindowTests {
         func occlusion() async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let view = try session.add(StickerFactory.webP())
+            let view = try session.add(StickerFactory.webP(), displayType: .overlay)
             let panel = try #require(view.window)
             try await waitFor("WebP 시작") { view.image != nil && view.pauseReason == nil }
             let cover = try session.cover(view)
@@ -29,8 +29,8 @@ extension WindowTests {
         func independentPlayback() async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let webp = try session.add(StickerFactory.webP())
-            let gif = try session.add(StickerFactory.gif(in: session.env.root))
+            let webp = try session.add(StickerFactory.webP(), displayType: .overlay)
+            let gif = try session.add(StickerFactory.gif(in: session.env.root), displayType: .overlay)
             try await waitFor("GIF 시작") { gif.animates }
             let cover = try session.cover(gif)
             defer { cover.orderOut(nil) }
@@ -45,8 +45,8 @@ extension WindowTests {
         func sleepAndLock() async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let webp = try session.add(StickerFactory.webP())
-            let gif = try session.add(StickerFactory.gif(in: session.env.root))
+            let webp = try session.add(StickerFactory.webP(), displayType: .overlay)
+            let gif = try session.add(StickerFactory.gif(in: session.env.root), displayType: .overlay)
             try await waitFor("재생 시작") { gif.animates && webp.image != nil }
             func send(_ name: Notification.Name) {
                 session.windows.environmentChanged(Notification(name: name))

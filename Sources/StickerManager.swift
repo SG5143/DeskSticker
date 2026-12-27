@@ -63,13 +63,13 @@ final class StickerManager: NSObject {
         restoring = true
 
         // 읽지 못한 파일도 목록에 남겨 다시 연결할 수 있게 한다.
-        refresh()
+        refreshInputAndMenu()
         for entry in windows.entries {
             let url = URL(fileURLWithPath: entry.record.path)
             do {
                 let loaded = try await loader.load(url, maxPixel: pixelLimit(for: entry.record))
                 windows.insert(entry.record, image: loaded.image, replacing: entry)
-                router.update(windows.entries.compactMap { $0.panel })
+                router.update(windows.entries)
             } catch CocoaError.fileReadNoSuchFile {
                 continue
             } catch {
@@ -77,17 +77,17 @@ final class StickerManager: NSObject {
             }
         }
         restoring = false
-        refresh()
+        refreshInputAndMenu()
     }
 
-    private func refresh() {
-        router.update(windows.entries.compactMap { $0.panel })
+    func refreshInputAndMenu() {
+        router.update(windows.entries)
         onMenuChange?()
     }
 
     func changed() {
         save()
-        refresh()
+        refreshInputAndMenu()
     }
 
     func save(reason: StickerStore.SaveReason = .userChange) {
@@ -132,7 +132,7 @@ final class StickerManager: NSObject {
             if let reason = saveState.finishApplying(replacedLayout: replacedLayout) {
                 enqueueSave(reason)
             }
-            refresh()
+            refreshInputAndMenu()
         }
         _ = try await writer.performAfterPendingSaves { try $0.save(layout) }
         lastSaveError = nil
@@ -156,14 +156,18 @@ final class StickerManager: NSObject {
         changed()
     }
 
-    @objc func openFile() {
+    @objc func openFile() { chooseImages(for: .desktop) }
+    @objc func openOverlay() { chooseImages(for: .overlay) }
+
+    private func chooseImages(for type: DisplayType) {
         guard ready, !cleaning else { return }
         let urls = ImagePicker.choose(multiple: true)
         guard !urls.isEmpty else { return }
-        Task { @MainActor in await importFiles(urls) }
+        Task { @MainActor in await importFiles(urls, displayType: type) }
     }
 
-    func importFiles(_ urls: [URL], replacing entry: StickerEntry? = nil) async {
+    func importFiles(_ urls: [URL], replacing entry: StickerEntry? = nil,
+                     displayType: DisplayType? = nil) async {
         guard ready else { return }
         imports += 1
         onMenuChange?()
@@ -177,9 +181,9 @@ final class StickerManager: NSObject {
                     url, archiveIn: store.root, maxPixel: pixelLimit(for: entry?.record))
                 let record = entry?.record.replacingPath(with: loaded.path) ?? Record(
                     path: loaded.path, rect: CGRect(origin: windows.nextOrigin(), size: .zero),
-                    locked: false, displayType: windows.defaultDisplayType)
+                    locked: false, displayType: displayType ?? windows.defaultDisplayType)
                 windows.insert(record, image: loaded.image, replacing: entry)
-                refresh()
+                refreshInputAndMenu()
             } catch { report(error) }
         }
     }

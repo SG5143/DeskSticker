@@ -31,7 +31,7 @@ extension WindowTests {
     @MainActor static func coverageFallback() async throws {
         let session = try await StickerSession()
         defer { session.close() }
-        let view = try session.add(StickerFactory.webP())
+        let view = try session.add(StickerFactory.webP(), displayType: .overlay)
         let panel = try #require(view.window)
         let menu = session.menu()
         menu.toggleDebug()

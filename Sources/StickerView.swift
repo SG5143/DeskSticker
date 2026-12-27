@@ -2,9 +2,10 @@ import Cocoa
 
 final class Sticker: NSImageView {
     weak var owner: StickerManager?
-    var locked = false {
-        didSet { window?.ignoresMouseEvents = locked }
-    }
+    weak var entry: StickerEntry?
+    var locked: Bool { entry?.record.locked == true }
+    var routesLockedClick: Bool { entry?.routesLockedClick == true }
+    private var canEdit: Bool { owner?.ready == true && entry?.canEdit == true }
     let box = BoundingBoxView()
     private var animationURL: URL?
     private var maskTask: Task<Void, Never>?
@@ -57,15 +58,41 @@ final class Sticker: NSImageView {
     override func menu(for event: NSEvent) -> NSMenu? { optionsMenu() }
 
     func optionsMenu() -> NSMenu? {
-        guard let owner, owner.ready else { return nil }
+        guard let owner, owner.ready, entry?.passesThrough == false else { return nil }
         let options = NSMenu()
         options.autoenablesItems = false
-        options.action("스티커 추가하기", owner, #selector(StickerManager.openFile))
+        options.action("데스크톱 스티커 추가하기", owner, #selector(StickerManager.openFile))
+        options.action("작업 오버레이 추가하기", owner, #selector(StickerManager.openOverlay))
         options.action("스티커 삭제하기", self, #selector(removeSticker))
+        options.addItem(.separator())
+        addDisplayActions(to: options)
         options.action("스티커 크기변경", self, #selector(editSize), checked: !box.isHidden)
         options.items.last?.isEnabled = !locked
-        options.action("스티커 고정하기", self, #selector(lock), checked: locked)
         return options
+    }
+
+    func addDisplayActions(to menu: NSMenu) {
+        guard let entry else { return }
+        let overlay = entry.record.displayType == .overlay
+        menu.action(overlay ? "데스크톱 스티커로 전환" : "작업 오버레이로 전환",
+                    self, #selector(switchDisplayType))
+        if overlay {
+            menu.action("오버레이 편집", self, #selector(toggleOverlayEditing), checked: entry.editingOverlay)
+            menu.items.last?.toolTip = "끄면 좌우 클릭이 뒤쪽 창으로 전달됩니다. 이동하려면 고정도 해제하세요."
+        }
+        menu.action("위치와 크기 고정", self, #selector(lock), checked: locked)
+    }
+
+    @objc func switchDisplayType() {
+        guard let owner, owner.ready, let entry else { return }
+        entry.setDisplayType(entry.record.displayType == .desktop ? .overlay : .desktop)
+        owner.changed()
+    }
+
+    @objc func toggleOverlayEditing() {
+        guard let owner, owner.ready, let entry, entry.record.displayType == .overlay else { return }
+        entry.toggleOverlayEditing()
+        owner.refreshInputAndMenu()
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -77,10 +104,9 @@ final class Sticker: NSImageView {
     @objc func removeSticker() { owner?.remove(self) }
 
     @objc func lock() {
-        guard owner?.ready != false else { return }
-        locked.toggle()
-        if locked { finishEditing() }
-        owner?.changed()
+        guard let owner, owner.ready, let entry else { return }
+        entry.toggleLock()
+        owner.changed()
     }
 
     private var outsideMonitors: [Any] = []
@@ -92,7 +118,7 @@ final class Sticker: NSImageView {
     }
 
     private func beginEditing() {
-        guard !locked, box.isHidden else { return }
+        guard canEdit, box.isHidden else { return }
         box.isHidden = false
         box.needsDisplay = true
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -117,13 +143,12 @@ final class Sticker: NSImageView {
     }
 
     @objc func editSize() {
-        guard owner?.ready != false else { return }
+        guard canEdit else { return }
         if box.isHidden { beginEditing() } else { finishEditing() }
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard owner?.ready != false else { return }
-        guard !locked, let window else { return }
+        guard canEdit, let window else { return }
         start = NSEvent.mouseLocation
         initial = window.frame
         corner = nil
@@ -142,10 +167,9 @@ final class Sticker: NSImageView {
     }
 
     func drag(to point: CGPoint) {
-        guard owner?.ready != false else { return }
+        guard canEdit, let corner else { return }
         let dx = point.x - start.x
         let dy = point.y - start.y
-        guard !locked, let corner else { return }
         let w = initial.width
         let h = initial.height
         let sx: CGFloat = corner.x == 0 ? -1 : 1

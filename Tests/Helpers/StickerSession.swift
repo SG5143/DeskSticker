@@ -48,12 +48,13 @@ final class StickerSession {
         return menu
     }
 
-    func add(_ file: URL? = nil) throws -> Sticker {
+    func add(_ file: URL? = nil, displayType: DisplayType = .desktop) throws -> Sticker {
         let url = try file ?? StickerFactory.png(in: env.root)
         let path = try store.archive(url)
         let area = rect.offsetBy(dx: -110 * CGFloat(windows.entries.count), dy: 0)
         let image = try StickerImage(data: Data(contentsOf: url))
-        windows.insert(Record(path: path, rect: area, locked: false), image: image)
+        let record = Record(path: path, rect: area, locked: false, displayType: displayType)
+        windows.insert(record, image: image)
         manager.changed()
         return try #require(windows.entries.last?.view)
     }

@@ -157,4 +157,23 @@ struct DisplayTypeTests {
         #expect(try store.read(store.previous).records.first?.displayType == .desktop)
         #expect(try store.read(store.current).records.first?.displayType == .overlay)
     }
+
+    @Test("파일이 없는 항목도 앱 시작과 종료를 반복하면 개별 유형을 유지한다")
+    @MainActor func restartMissingItems() async throws {
+        var overlay = env.item.replacingPath(with: env.root.appendingPathComponent("missing.png").path)
+        overlay.displayType = .overlay
+        overlay.locked = false
+        let mixed = Layout(records: [env.item, overlay], floating: true)
+        try store.save(mixed)
+        for _ in 0..<2 {
+            let manager = StickerManager(store: store)
+            try await manager.start()
+            #expect(manager.windows.entries.allSatisfy { $0.panel == nil })
+            #expect(manager.windows.layout == mixed)
+            manager.saveBeforeTermination()
+            #expect(try store.read(store.current) == mixed)
+            #expect(try store.read(store.backup) == mixed)
+            #expect(!store.hasPrevious)
+        }
+    }
 }

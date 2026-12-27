@@ -95,4 +95,20 @@ struct ArchiveCleanupTests {
         try fm.copyItem(at: StickerFactory.webP(), to: store.images.appendingPathComponent("test.webp"))
         #expect(try store.unusedImages(displayed: env.empty).isEmpty)
     }
+
+    @Test("표시 유형 변경 전후의 설정이 참조하는 이미지는 정리하지 않는다")
+    func mixedDisplayTypes() throws {
+        let desktop = try copy()
+        var overlay = try copy()
+        overlay.displayType = .overlay
+        let mixed = Layout(records: [desktop, overlay], floating: false)
+        try store.save(mixed)
+        var changed = desktop
+        changed.displayType = .overlay
+        try store.save(Layout(records: [changed], floating: false))
+        #expect(try store.read(store.previous) == mixed)
+        #expect(try store.unusedImages(displayed: env.empty).isEmpty)
+        try store.save(env.empty)
+        #expect(try store.unusedImages(displayed: mixed).isEmpty)
+    }
 }

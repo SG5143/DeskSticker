@@ -16,7 +16,8 @@ extension WindowTests {
                 guard index == 0 || limit >= 300 else { return nil }
                 return CGImageSourceCreateThumbnailAtIndex(source, index, options)
             }
-            let record = Record(path: try StickerFactory.webP().path, rect: session.rect, locked: false)
+            let record = Record(
+                path: try StickerFactory.webP().path, rect: session.rect, locked: false, displayType: .overlay)
             let size = CGSize(width: 2048, height: 1024)
             session.windows.insert(record, image: .webP(frames, size, first, 80))
             let view = try #require(session.windows.entries.first?.view)
@@ -37,7 +38,7 @@ extension WindowTests {
         func hiddenFPS() async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let view = try session.add(StickerFactory.webP())
+            let view = try session.add(StickerFactory.webP(), displayType: .overlay)
             let menu = session.menu()
             #expect(view.meter == nil)
             menu.toggleDebug()
@@ -57,7 +58,7 @@ extension WindowTests {
         func gifFPS() async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let view = try session.add(StickerFactory.gif(in: session.env.root))
+            let view = try session.add(StickerFactory.gif(in: session.env.root), displayType: .overlay)
             let menu = session.menu()
             menu.toggleDebug()
             try await waitFor("GIF 측정 시작") { (view.meter?.fps ?? 0) > 0 }
@@ -88,7 +89,7 @@ extension WindowTests {
             let session = try await StickerSession()
             defer { session.close() }
             let file = try StickerFactory.webP()
-            let views = try (0..<4).map { _ in try session.add(file) }
+            let views = try (0..<4).map { _ in try session.add(file, displayType: .overlay) }
             session.menu().toggleDebug()
             try await waitFor("모든 스티커 재생") {
                 views.allSatisfy { ($0.meter?.fps ?? 0) > 0 }
@@ -116,7 +117,7 @@ extension WindowTests.DebugModeTests {
         session.windows.remove(image)
         session.manager.changed()
         #expect(debug.snapshot.rows.isEmpty)
-        let view = try session.add(StickerFactory.webP())
+        let view = try session.add(StickerFactory.webP(), displayType: .overlay)
         for _ in 0..<3 {
             if !debug.enabled { menu.toggleDebug() }
             do {
@@ -197,7 +198,7 @@ extension WindowTests.DebugModeTests {
     func suspendDebug() async throws {
         let session = try await StickerSession()
         defer { session.close() }
-        let view = try session.add(StickerFactory.webP())
+        let view = try session.add(StickerFactory.webP(), displayType: .overlay)
         let menu = session.menu()
         let debug = menu.debug
         func send(_ name: Notification.Name) {

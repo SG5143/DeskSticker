@@ -3,6 +3,7 @@ import Cocoa
 @MainActor
 final class MouseEventRouter {
     private var panels: [NSPanel] = []
+    private var passThroughIDs = Set<Int>()
     isolated deinit { update([]) }
     private var rightTap: CFMachPort?
     private var permissionTimer: Timer?
@@ -23,7 +24,7 @@ final class MouseEventRouter {
         else { return nil }
         let location = CGPoint(x: point.x, y: top - point.y)
         for info in windows {
-            guard let id = info[kCGWindowNumber as String] as? Int,
+            guard let id = info[kCGWindowNumber as String] as? Int, !passThroughIDs.contains(id),
                 let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                 let rect = CGRect(dictionaryRepresentation: bounds),
                 rect.contains(location)
@@ -41,8 +42,17 @@ final class MouseEventRouter {
     }
 
     // 아래 창으로 우클릭이 전달되지 않을 때만 메뉴 표시
-    func update(_ windows: [NSPanel]) {
-        panels = windows.filter { $0.ignoresMouseEvents }
+    func update(_ entries: [StickerEntry]) {
+        panels.removeAll(keepingCapacity: true)
+        passThroughIDs.removeAll(keepingCapacity: true)
+        for entry in entries {
+            guard let panel = entry.panel else { continue }
+            if entry.passesThrough {
+                passThroughIDs.insert(panel.windowNumber)
+            } else if entry.routesLockedClick {
+                panels.append(panel)
+            }
+        }
         if panels.isEmpty {
             permissionTimer?.invalidate()
             permissionTimer = nil
@@ -109,7 +119,7 @@ final class MouseEventRouter {
         guard type == .rightMouseUp else { return false }
         return click.end { sticker in
             DispatchQueue.main.async { [weak sticker] in
-                guard let sticker, sticker.locked, let window = sticker.window,
+                guard let sticker, sticker.routesLockedClick, let window = sticker.window,
                       window.isVisible, window.frame.contains(point) else { return }
                 sticker.optionsMenu()?.popUp(positioning: nil, at: point, in: nil)
             }
@@ -125,14 +135,14 @@ struct LockedClick {
 
     mutating func begin(_ sticker: Sticker?) -> Bool {
         target = sticker
-        captured = sticker?.locked == true
+        captured = sticker?.routesLockedClick == true
         return captured
     }
 
     mutating func end(show: (Sticker) -> Void) -> Bool {
         guard captured else { return false }
         captured = false
-        if let target, target.locked { show(target) }
+        if let target, target.routesLockedClick { show(target) }
         target = nil
         return true
     }

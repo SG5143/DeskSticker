@@ -41,11 +41,27 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if manager.cleaning {
             menu.addItem(withTitle: "보관 이미지 정리 중", action: nil, keyEquivalent: "")
         } else {
-            menu.action("스티커 추가하기", manager, #selector(StickerManager.openFile))
+            menu.action("데스크톱 스티커 추가하기", manager, #selector(StickerManager.openFile))
+            menu.action("작업 오버레이 추가하기", manager, #selector(StickerManager.openOverlay))
         }
 
-        menu.action(
-            "다른 창 위에 표시", manager, #selector(StickerManager.toggleLevel), checked: manager.windows.defaultDisplayType == .overlay)
+        let items = NSMenu(title: "항목 관리")
+        for (index, entry) in manager.windows.entries.enumerated() {
+            guard let view = entry.view else { continue }
+            let type = entry.record.displayType == .overlay ? "오버레이" : "데스크톱"
+            let title = "\(index + 1). \(entry.name) (\(type))"
+            let item = items.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            let actions = NSMenu(title: title)
+            view.addDisplayActions(to: actions)
+            item.submenu = actions
+        }
+        if !items.items.isEmpty {
+            items.addItem(.separator())
+            let bulk = manager.windows.nextBulkType == .overlay
+                ? "모두 작업 오버레이로 전환" : "모두 데스크톱 스티커로 전환"
+            items.action(bulk, manager, #selector(StickerManager.toggleLevel))
+            menu.addItem(withTitle: items.title, action: nil, keyEquivalent: "").submenu = items
+        }
 
         menu.action("로그인 시 자동 실행", login, #selector(LoginManager.toggleLogin))
 
@@ -76,12 +92,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             item.submenu = choices
         }
 
-        for entry in manager.windows.entries {
-            if let sticker = entry.view, sticker.locked {
-                menu.action("고정해제 (\(entry.name))", sticker, #selector(Sticker.lock))
-            }
-
-        }
         menu.delegate = self
         login.menuNeedsUpdate(menu)
 

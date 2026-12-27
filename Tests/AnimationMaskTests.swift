@@ -46,7 +46,7 @@ extension WindowTests {
         let session = try await StickerSession()
         defer { session.close() }
         let file = try ext == "webp" ? StickerFactory.webP() : StickerFactory.gif(in: session.env.root)
-        let view = try session.add(file)
+        let view = try session.add(file, displayType: .overlay)
         let panel = try #require(view.window)
         let menu = session.menu()
         menu.toggleDebug()

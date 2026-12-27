@@ -1,27 +1,66 @@
 import Cocoa
 
+extension DisplayType {
+    var windowLevel: NSWindow.Level {
+        switch self {
+        case .desktop:
+            return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        case .overlay:
+            return .floating
+        }
+    }
+}
+
 // 파일이 없어도 스티커 위치와 크기 유지
 @MainActor
 final class StickerEntry {
     private(set) var record: Record
+    // 편집은 현재 창에서만 허용하고 복원한 오버레이는 입력을 통과시킨다
+    private(set) var editingOverlay = false
+    var passesThrough: Bool { record.displayType == .overlay && !editingOverlay }
+    var canEdit: Bool { !record.locked && !passesThrough }
+    var routesLockedClick: Bool { record.locked && !passesThrough }
     var unreadable = false
     let panel: NSPanel?
     init(_ record: Record, panel: NSPanel? = nil) {
         self.record = record
         self.panel = panel
+        view?.entry = self
+        panel?.level = record.displayType.windowLevel
+        updateInput()
     }
     var view: Sticker? { panel?.contentView as? Sticker }
     var name: String { URL(fileURLWithPath: record.path).deletingPathExtension().lastPathComponent }
     var snapshot: Record {
-        guard let panel, let view else { return record }
+        guard let panel else { return record }
         var snapshot = record
         snapshot.rect = panel.frame
-        snapshot.locked = view.locked
         return snapshot
     }
 
     func setDisplayType(_ type: DisplayType) {
+        guard record.displayType != type else { return }
+        view?.finishEditing()
         record.displayType = type
+        editingOverlay = false
+        panel?.level = type.windowLevel
+        updateInput()
+    }
+
+    func toggleOverlayEditing() {
+        guard record.displayType == .overlay else { return }
+        editingOverlay.toggle()
+        updateInput()
+    }
+
+    func toggleLock() {
+        record.locked.toggle()
+        updateInput()
+    }
+
+    private func updateInput() {
+        if !canEdit { view?.finishEditing() }
+        panel?.ignoresMouseEvents = !canEdit
     }
 
     func rememberPosition(on displays: [StickerDisplay]) {
@@ -46,13 +85,14 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
     private(set) var defaultDisplayType: DisplayType = .desktop
 
+    var nextBulkType: DisplayType {
+        let current = entries.first?.record.displayType ?? defaultDisplayType
+        return current == .desktop ? .overlay : .desktop
+    }
+
     func toggleLevel() {
-        defaultDisplayType = defaultDisplayType == .desktop ? .overlay : .desktop
-        let newLevel = level
-        for entry in entries {
-            entry.setDisplayType(defaultDisplayType)
-            entry.panel?.level = newLevel
-        }
+        defaultDisplayType = nextBulkType
+        for entry in entries { entry.setDisplayType(defaultDisplayType) }
     }
 
     weak var owner: StickerManager?
@@ -274,10 +314,6 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         return CGPoint(x: area.midX - 78, y: area.midY - 78)
     }
 
-    var level: NSWindow.Level {
-        defaultDisplayType == .overlay ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-    }
-
     private func makeWindow(_ record: Record, image: StickerImage) -> StickerEntry {
         let sticker = Sticker()
         sticker.configure(image, path: record.path)
@@ -304,11 +340,10 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        panel.level = level
         panel.delegate = self
         panel.contentView = sticker
         sticker.owner = owner
-        sticker.locked = record.locked
+        let entry = StickerEntry(saved, panel: panel)
         sticker.imageScaling = .scaleProportionallyUpOrDown
         sticker.box.frame = sticker.bounds
         sticker.box.autoresizingMask = [.width, .height]
@@ -318,7 +353,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         sticker.updateResolution()
         panel.orderFrontRegardless()
         updatePlayback(panel)
-        return StickerEntry(saved, panel: panel)
+        return entry
     }
 
 }
