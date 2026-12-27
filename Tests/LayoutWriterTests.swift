@@ -5,7 +5,7 @@ import Testing
 
 @Suite("설정 저장 순서")
 @MainActor struct LayoutWriterTests {
-    @Test("대기 한도를 넘는 변경도 순서대로 저장하고 자동 저장은 직전 설정을 유지한다")
+    @Test("연속 변경을 순서대로 저장하고 자동 저장은 직전 설정을 유지한다")
     func ordered() async throws {
         let env = try TestEnvironment()
         let store = env.store
@@ -72,5 +72,90 @@ import Testing
         writer.save(env.empty, reason: .userChange) { _ in }
         writer.flush()
         #expect(try env.store.read(env.store.previous).records.first?.path == env.item.path)
+    }
+
+    @Test("연속 자동 저장은 합치되 사용자 변경 전후의 경계는 유지한다")
+    func coalescing() async throws {
+        let env = try TestEnvironment()
+        let writer = LayoutWriter(root: env.store.root)
+        var layout = env.layout
+        var completed = 0
+        for index in 0..<200 {
+            layout.records[0].rect.origin.x = CGFloat(index)
+            writer.save(layout, reason: index == 100 ? .userChange : .automatic) { _ in
+                completed += 1
+            }
+        }
+        let previous = try await writer.perform { try $0.read($0.previous) }
+        #expect(previous.records.first?.rect.origin.x == 99)
+        #expect(try env.store.read(env.store.current).records.first?.rect.origin.x == 199)
+        #expect(completed < 200)
+    }
+
+    @Test("반복 오류는 한 번만 알리고 성공 이후에는 같은 오류도 다시 알린다")
+    func alerts() throws {
+        let env = try TestEnvironment()
+        let manager = StickerManager(store: env.store)
+        var count = 0
+        manager.onSaveError = { _ in count += 1 }
+        let failure = CocoaError(.fileWriteNoPermission)
+        for _ in 0..<10 { manager.handleSave(.failure(failure)) }
+        #expect(count == 1)
+        manager.handleSave(.failure(CocoaError(.fileWriteOutOfSpace)))
+        #expect(count == 2)
+        manager.handleSave(.success(false))
+        manager.handleSave(.failure(CocoaError(.fileWriteOutOfSpace)))
+        #expect(count == 3)
+    }
+
+    @Test("누락 항목의 삭제 저장이 실패하면 창 목록을 유지하고 다시 시도할 수 있다")
+    func removeFailure() async throws {
+        let env = try TestEnvironment()
+        try env.store.save(env.empty)
+        let manager = StickerManager(store: env.store)
+        try await manager.start()
+        manager.windows.replace(with: env.layout)
+        let entry = try #require(manager.windows.entries.first)
+        let original = try Data(contentsOf: env.store.current)
+        try Data("broken".utf8).write(to: env.store.current)
+        await #expect(throws: (any Error).self) { try await manager.removeMissing(entry) }
+        #expect(manager.ready)
+        #expect(manager.windows.entries.first === entry)
+        try original.write(to: env.store.current)
+        manager.changed()
+        try await manager.removeMissing(entry)
+        #expect(manager.windows.entries.isEmpty)
+        #expect(try env.store.read(env.store.previous).records.first?.path == env.item.path)
+        #expect(try env.store.read(env.store.current).records.isEmpty)
+    }
+
+    @Test("저장 요청이 몰려도 마지막 사용자 변경 직전의 상태와 마지막 자동 저장이 남는다")
+    func burst() throws {
+        let env = try TestEnvironment()
+        let writer = LayoutWriter(root: env.store.root)
+        var layout = env.layout
+        for i in 0..<128 {
+            layout.records[0].rect.origin.x = CGFloat(i)
+            writer.save(layout, reason: .userChange) { _ in }
+        }
+        layout.records[0].rect.origin.x = 999
+        writer.save(layout, reason: .automatic) { _ in }
+        writer.flush()
+        #expect(try env.store.read(env.store.previous).records.first?.rect.origin.x == 126)
+        #expect(try env.store.read(env.store.current).records.first?.rect.origin.x == 999)
+    }
+
+    @Test("같은 상태를 반복 저장해도 마지막으로 달랐던 직전 설정을 유지한다")
+    func repeatedBurst() throws {
+        let env = try TestEnvironment()
+        let writer = LayoutWriter(root: env.store.root)
+        var layout = env.layout
+        for i in 0..<128 {
+            layout.records[0].rect.origin.x = CGFloat(min(i, 30))
+            writer.save(layout, reason: .userChange) { _ in }
+        }
+        writer.flush()
+        #expect(try env.store.read(env.store.previous).records.first?.rect.origin.x == 29)
+        #expect(try env.store.read(env.store.current).records.first?.rect.origin.x == 30)
     }
 }

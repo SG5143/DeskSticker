@@ -21,7 +21,7 @@ struct LegacyRecord: Decodable {
     }
 }
 
-struct Record: Codable {
+struct Record: Codable, Equatable {
     var path: String
     var rect: CGRect
     var locked: Bool
@@ -35,12 +35,12 @@ struct Record: Codable {
     }
 }
 
-struct PreferredPlacement: Codable {
+struct PreferredPlacement: Codable, Equatable {
     let displayID: String?
     let frame: CGRect
 }
 
-struct Layout: Codable {
+struct Layout: Codable, Equatable {
     static let currentVersion = 2
     var version = currentVersion
     var records: [Record]

@@ -5,6 +5,11 @@ final class StickerManager: NSObject {
     let windows = StickerWindows()
     let store: StickerStore
     private let writer: LayoutWriter
+    private var lastSaveError: NSError?
+    var onSaveError: ((Error) -> Void)?
+    private var saveRevision = 0
+    private var deferredSave: StickerStore.SaveReason?
+    private var committing = false
     private let router = MouseEventRouter()
     var needsRightClickAccess: Bool { router.needsPermission }
     var onMenuChange: (() -> Void)?
@@ -33,10 +38,12 @@ final class StickerManager: NSObject {
 
     func start() async throws {
         ready = false
-        flushSaves()
-        let restored = try await loader.initialLayout(root: store.root, origin: windows.nextOrigin())
-        recoveryMessage = restored.message
-        await apply(restored.layout)
+        let (layout, message) = try await writer.perform { [origin = windows.nextOrigin()] store in
+            let layout = try store.loadInitialLayout(defaultOrigin: origin)
+            return (layout, store.recoveryMessage)
+        }
+        recoveryMessage = message
+        await apply(layout)
     }
 
     private func apply(_ layout: Layout) async {
@@ -74,13 +81,29 @@ final class StickerManager: NSObject {
     }
 
     func save(reason: StickerStore.SaveReason = .userChange) {
+        saveRevision &+= 1
+        if committing {
+            if deferredSave != .userChange { deferredSave = reason }
+            return
+        }
         guard ready else { return }
         writer.save(windows.layout, reason: reason) { [weak self] result in
-            switch result {
-            case .success(true): self?.onMenuChange?()
-            case .success(false): break
-            case .failure(let error): self?.report(error)
-            }
+            self?.handleSave(result)
+        }
+    }
+
+    func handleSave(_ result: Result<Bool, Error>) {
+        switch result {
+        case .success(let createdPrevious):
+            lastSaveError = nil
+            if createdPrevious { onMenuChange?() }
+        case .failure(let error):
+            let failure = error as NSError
+            if let lastSaveError, lastSaveError.domain == failure.domain,
+                lastSaveError.code == failure.code,
+                lastSaveError.localizedDescription == failure.localizedDescription { return }
+            lastSaveError = failure
+            if let onSaveError { onSaveError(error) } else { report(error) }
         }
     }
 
@@ -88,9 +111,32 @@ final class StickerManager: NSObject {
 
     func saveBeforeTermination() {
         flushSaves()
-        guard ready else { return }
+        guard ready, !committing else { return }
         do { try store.save(windows.layout, reason: .automatic) }
-        catch { report(error) }
+        catch { handleSave(.failure(error)) }
+    }
+
+    // 저장 결과가 확정되기 전에는 이전 창 목록을 다시 기록하지 않는다
+    private func commit(_ layout: Layout, removing entry: StickerEntry? = nil) async throws {
+        committing = true
+        ready = false
+        onMenuChange?()
+        defer {
+            committing = false
+            ready = true
+            if let reason = deferredSave {
+                deferredSave = nil
+                save(reason: reason)
+            }
+            refresh()
+        }
+        try await writer.perform { try $0.save(layout) }
+        lastSaveError = nil
+        if let entry {
+            windows.removeMissing(entry)
+        } else {
+            deferredSave = nil
+        }
     }
 
     func remove(_ sticker: Sticker) {
@@ -138,21 +184,21 @@ final class StickerManager: NSObject {
         alert.addButton(withTitle: "삭제")
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do { try removeMissing(entry) } catch { report(error) }
+        Task {
+            do { try await removeMissing(entry) } catch { handleSave(.failure(error)) }
+        }
     }
 
-    func removeMissing(_ entry: StickerEntry) throws {
-        guard entry.panel == nil, let index = windows.entries.firstIndex(where: { $0 === entry }) else { return }
+    func removeMissing(_ entry: StickerEntry) async throws {
+        guard ready, !cleaning, !restoring, imports == 0, entry.panel == nil,
+            let index = windows.entries.firstIndex(where: { $0 === entry }) else { return }
         var layout = windows.layout
         layout.records.remove(at: index)
-        flushSaves()
-        try store.save(layout)
-        windows.removeMissing(entry)
-        refresh()
+        try await commit(layout, removing: entry)
     }
 
     @objc func reconnect(_ sender: NSMenuItem) {
-        guard !cleaning, let entry = sender.representedObject as? StickerEntry,
+        guard ready, !restoring, !cleaning, let entry = sender.representedObject as? StickerEntry,
             entry.panel == nil, let url = ImagePicker.choose(multiple: false).first
         else { return }
         Task { @MainActor in await importFiles([url], replacing: entry) }
@@ -206,22 +252,27 @@ final class StickerManager: NSObject {
 
     @objc func restorePrevious() {
         guard ready, !restoring, !cleaning, imports == 0 else { return }
-        do {
-            flushSaves()
-            let layout = try store.read(store.previous)
-            let alert = NSAlert()
-            alert.messageText = "직전 설정으로 복구할까요?"
-            alert.informativeText =
-                "스티커 \(layout.records.count)개의 구성과 위치, 크기, 고정 상태를 복구합니다. 현재 설정은 직전 설정으로 남습니다."
-            alert.addButton(withTitle: "복구")
-            alert.addButton(withTitle: "취소")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            flushSaves()
-            try store.save(layout)
-            restoring = true
-            ready = false
-            Task { @MainActor in await apply(layout) }
-        } catch { report(error) }
+        restoring = true
+        onMenuChange?()
+        Task {
+            defer {
+                restoring = false
+                onMenuChange?()
+            }
+            do {
+                let revision = saveRevision
+                let layout = try await writer.perform { try $0.read($0.previous) }
+                guard revision == saveRevision, imports == 0 else { return }
+                let alert = NSAlert()
+                alert.messageText = "직전 설정으로 복구할까요?"
+                alert.informativeText =
+                    "스티커 \(layout.records.count)개의 구성과 위치, 크기, 고정 상태를 복구합니다. 현재 설정은 직전 설정으로 남습니다."
+                alert.addButton(withTitle: "복구")
+                alert.addButton(withTitle: "취소")
+                guard alert.runModal() == .alertFirstButtonReturn, revision == saveRevision else { return }
+                try await commit(layout)
+                await apply(layout)
+            } catch { report(error) }
+        }
     }
-
 }

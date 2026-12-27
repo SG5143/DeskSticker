@@ -68,12 +68,6 @@ actor StickerImageLoader {
         self.read = read
     }
 
-    func initialLayout(root: URL, origin: CGPoint) throws -> (layout: Layout, message: String?) {
-        let store = StickerStore(root: root)
-        let layout = try store.loadInitialLayout(defaultOrigin: origin)
-        return (layout, store.recoveryMessage)
-    }
-
     func resize(_ url: URL, limit: Int) throws -> CGImage {
         try Task.checkCancellation()
         return try autoreleasepool {
