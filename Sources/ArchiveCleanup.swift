@@ -82,13 +82,3 @@ extension StickerStore {
         return result
     }
 }
-
-extension StickerImageLoader {
-    func unusedImages(root: URL, displayed: Layout) throws -> [ArchiveCandidate] {
-        try StickerStore(root: root).unusedImages(displayed: displayed)
-    }
-
-    func cleanImages(_ confirmed: Set<ArchiveCandidate>, root: URL, displayed: Layout) throws -> CleanupResult {
-        try StickerStore(root: root).cleanImages(confirmed, displayed: displayed)
-    }
-}

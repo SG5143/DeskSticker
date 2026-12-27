@@ -4,6 +4,7 @@ import Cocoa
 final class StickerManager: NSObject {
     let windows = StickerWindows()
     let store: StickerStore
+    private let writer: LayoutWriter
     private let router = MouseEventRouter()
     var needsRightClickAccess: Bool { router.needsPermission }
     var onMenuChange: (() -> Void)?
@@ -24,6 +25,7 @@ final class StickerManager: NSObject {
 
     init(store: StickerStore = StickerStore()) {
         self.store = store
+        writer = LayoutWriter(root: store.root)
         super.init()
         windows.owner = self
         router.onRoutingChange = { [weak self] in self?.onMenuChange?() }
@@ -31,6 +33,7 @@ final class StickerManager: NSObject {
 
     func start() async throws {
         ready = false
+        flushSaves()
         let restored = try await loader.initialLayout(root: store.root, origin: windows.nextOrigin())
         recoveryMessage = restored.message
         await apply(restored.layout)
@@ -72,11 +75,22 @@ final class StickerManager: NSObject {
 
     func save(reason: StickerStore.SaveReason = .userChange) {
         guard ready else { return }
-        do {
-            let hadPrevious = store.hasPrevious
-            try store.save(windows.layout, reason: reason)
-            if !hadPrevious && store.hasPrevious { onMenuChange?() }
-        } catch { report(error) }
+        writer.save(windows.layout, reason: reason) { [weak self] result in
+            switch result {
+            case .success(true): self?.onMenuChange?()
+            case .success(false): break
+            case .failure(let error): self?.report(error)
+            }
+        }
+    }
+
+    func flushSaves() { writer.flush() }
+
+    func saveBeforeTermination() {
+        flushSaves()
+        guard ready else { return }
+        do { try store.save(windows.layout, reason: .automatic) }
+        catch { report(error) }
     }
 
     func remove(_ sticker: Sticker) {
@@ -131,6 +145,7 @@ final class StickerManager: NSObject {
         guard entry.panel == nil, let index = windows.entries.firstIndex(where: { $0 === entry }) else { return }
         var layout = windows.layout
         layout.records.remove(at: index)
+        flushSaves()
         try store.save(layout)
         windows.removeMissing(entry)
         refresh()
@@ -161,7 +176,9 @@ final class StickerManager: NSObject {
                 onMenuChange?()
             }
             do {
-                let items = try await loader.unusedImages(root: store.root, displayed: windows.layout)
+                let items = try await writer.perform { [displayed = windows.layout] store in
+                    try store.unusedImages(displayed: displayed)
+                }
                 let alert = NSAlert()
                 alert.informativeText = "현재 사용 중이거나 직전 설정과 백업에서 복구할 수 있는 이미지는 남겨 둡니다."
                 guard !items.isEmpty else {
@@ -175,7 +192,9 @@ final class StickerManager: NSObject {
                 alert.addButton(withTitle: "취소")
                 alert.addButton(withTitle: "휴지통으로 이동")
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
-                let result = try await loader.cleanImages(Set(items), root: store.root, displayed: windows.layout)
+                let result = try await writer.perform { [displayed = windows.layout] store in
+                    try store.cleanImages(Set(items), displayed: displayed)
+                }
                 let done = NSAlert()
                 done.messageText = "이미지 \(result.moved)개를 휴지통으로 옮겼어요."
                 let skipped = items.count - result.moved - result.failed
@@ -188,6 +207,7 @@ final class StickerManager: NSObject {
     @objc func restorePrevious() {
         guard ready, !restoring, !cleaning, imports == 0 else { return }
         do {
+            flushSaves()
             let layout = try store.read(store.previous)
             let alert = NSAlert()
             alert.messageText = "직전 설정으로 복구할까요?"
@@ -196,6 +216,7 @@ final class StickerManager: NSObject {
             alert.addButton(withTitle: "복구")
             alert.addButton(withTitle: "취소")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
+            flushSaves()
             try store.save(layout)
             restoring = true
             ready = false

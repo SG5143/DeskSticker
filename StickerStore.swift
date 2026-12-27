@@ -315,6 +315,8 @@ final class StickerStore {
         let primary = try contents(current)
         let mirror = try contents(backup)
 
+        if primary == data && mirror == data { return }
+
         // 다음 실행 때 복구할 수 있도록 손상된 설정 보존
         if let primary {
             guard let old = try inspect(primary), old.complete else { throw CocoaError(.fileReadCorruptFile) }

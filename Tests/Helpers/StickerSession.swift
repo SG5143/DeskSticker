@@ -35,6 +35,7 @@ final class StickerSession {
     }
 
     func close() {
+        manager.flushSaves()
         if let statusMenu { NSStatusBar.system.removeStatusItem(statusMenu.status) }
         statusMenu = nil
         windows.replace(with: Layout(records: [], floating: false))

@@ -44,12 +44,15 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     private(set) var entries: [StickerEntry] = [] {
         didSet { entriesRevision &+= 1 }
     }
-    private(set) var defaultDisplayType: DisplayType = .desktop {
-        didSet { for entry in entries { entry.panel?.level = level } }
-    }
+    private(set) var defaultDisplayType: DisplayType = .desktop
+
     func toggleLevel() {
         defaultDisplayType = defaultDisplayType == .desktop ? .overlay : .desktop
-        for entry in entries { entry.setDisplayType(defaultDisplayType) }
+        let newLevel = level
+        for entry in entries {
+            entry.setDisplayType(defaultDisplayType)
+            entry.panel?.level = newLevel
+        }
     }
 
     weak var owner: StickerManager?

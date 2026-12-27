@@ -77,6 +77,7 @@ extension WindowTests {
         session.windows.fitToDisplays([StickerDisplay(id: "temporary", frame: area, visible: area)])
         #expect(area.contains(panel.frame))
         #expect(panel.ignoresMouseEvents)
+        session.manager.flushSaves()
         let stored = try session.store.read(session.store.current)
         #expect(stored.records.first?.rect == panel.frame)
         #expect(stored.records.first?.locked == true)
@@ -140,12 +141,14 @@ extension WindowTests {
             let kept = try session.add()
             let removed = try session.add()
             let store = session.store
+            session.manager.flushSaves()
             let before = try Data(contentsOf: store.current)
             session.manager.remove(removed)
 
             session.windows.fitToDisplays([laptop])
             let moved = try #require(kept.window?.frame)
             #expect(laptop.visible.contains(moved))
+            session.manager.flushSaves()
             for file in [store.current, store.backup] {
                 let saved = try store.read(file)
                 #expect(saved.records.count == 1)
@@ -162,8 +165,10 @@ extension WindowTests {
             let restored = try store.read(store.previous)
             #expect(restored.records.count == 2)
 
+            session.manager.flushSaves()
             let reconnected = try Data(contentsOf: store.current)
             session.manager.toggleLevel()
+            session.manager.flushSaves()
             #expect(try Data(contentsOf: store.previous) == reconnected)
         }
 
