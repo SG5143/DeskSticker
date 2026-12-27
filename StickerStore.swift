@@ -93,40 +93,71 @@ final class StickerStore {
         var skipped: Int { gaps.count }
         var complete: Bool { gaps.isEmpty && missingDefaultVersion == nil }
 
-        func fillingGaps(from source: Candidate) -> Candidate {
-            guard source.complete else { return self }
+        // 경로가 사라진 행은 정상 사본의 나머지 순서가 일치할 때만 위치로 찾는다
+        private func aligned(with source: Candidate) -> Bool {
             let fallback = source.layout.records
-            let total = layout.records.count + skipped
+            guard source.complete, gaps.values.contains(""),
+                fallback.count == layout.records.count + skipped else { return false }
             var current = layout.records.makeIterator()
-            var rows = (0..<total).map { gaps[$0] == nil ? current.next() : nil }
-            let aligned = total == fallback.count && rows.indices.allSatisfy { index in
-                let path = rows[index]?.path ?? gaps[index] ?? ""
-                return path.isEmpty || path == fallback[index].path
+            for (index, item) in fallback.enumerated() {
+                let path = gaps[index] ?? current.next()?.path
+                if path != "" && path != item.path { return false }
             }
-            // 순서가 다르면 양쪽에서 한 번만 나타나는 경로로 연결한다
-            let copies = Dictionary(grouping: fallback, by: \.path)
-            let paths = layout.records.map(\.path) + Array(gaps.values)
-            let counts = Dictionary(grouping: paths, by: { $0 })
-            var remaining = gaps
+            return true
+        }
+
+        // 손상된 경로만 색인하고, 어느 쪽에서든 중복되면 연결하지 않는다
+        private func matches(in source: Candidate) -> [Int: Int] {
+            let fallback = source.layout.records
+            let usePosition = aligned(with: source)
+            var targets = [String: Int]()
+            var duplicates = Set<String>()
             for (index, path) in gaps {
-                if !path.isEmpty, counts[path]?.count == 1,
-                    let matches = copies[path], matches.count == 1 {
-                    rows[index] = matches[0]
-                } else if path.isEmpty, aligned, !layout.records.isEmpty,
-                    copies[fallback[index].path]?.count == 1 {
-                    rows[index] = fallback[index]
-                } else {
-                    continue
-                }
-                remaining.removeValue(forKey: index)
+                if path.isEmpty && !usePosition { continue }
+                let key = path.isEmpty ? fallback[index].path : path
+                if targets.updateValue(index, forKey: key) != nil { duplicates.insert(key) }
             }
-            let floating = missingDefaultVersion == nil ? layout.floating : source.layout.floating
-            var records = rows.compactMap { $0 }
+            guard !targets.isEmpty else { return [:] }
+            for path in duplicates { targets.removeValue(forKey: path) }
+            for item in layout.records { targets.removeValue(forKey: item.path) }
+            for path in source.gaps.values { targets.removeValue(forKey: path) }
+
+            var result = [Int: Int]()
+            for (index, item) in fallback.enumerated() {
+                guard let target = targets[item.path] else { continue }
+                if result[target] == nil {
+                    result[target] = index
+                } else {
+                    result.removeValue(forKey: target)
+                    targets.removeValue(forKey: item.path)
+                }
+            }
+            return result
+        }
+
+        func fillingGaps(from source: Candidate) -> Candidate {
+            let replacements = matches(in: source)
+            let restoreDefault = missingDefaultVersion != nil && source.missingDefaultVersion == nil
+            guard !replacements.isEmpty || restoreDefault else { return self }
+
+            var records = [Record]()
+            records.reserveCapacity(layout.records.count + replacements.count)
+            var current = layout.records.makeIterator()
+            var remaining = gaps
+            for index in 0..<(layout.records.count + skipped) {
+                if let match = replacements[index] {
+                    records.append(source.layout.records[match])
+                    remaining.removeValue(forKey: index)
+                } else if gaps[index] == nil, let item = current.next() {
+                    records.append(item)
+                }
+            }
+            let floating = restoreDefault ? source.layout.floating : layout.floating
             if missingDefaultVersion == 1 {
                 for index in records.indices { records[index].displayType = DisplayType(floating: floating) }
             }
             return Candidate(layout: Layout(records: records, floating: floating),
-                gaps: remaining)
+                gaps: remaining, missingDefaultVersion: restoreDefault ? nil : missingDefaultVersion)
         }
     }
 
@@ -245,7 +276,7 @@ final class StickerStore {
     // 후보 선택은 파일을 읽거나 쓰지 않는다
     private static func choose(_ current: Candidate?, copy: Candidate?, allowEmpty: Bool) -> Candidate? {
         guard let copy else { return current }
-        if let current, !current.layout.records.isEmpty || current.gaps.values.contains(where: { !$0.isEmpty }) {
+        if let current, !current.layout.records.isEmpty {
             return current.fillingGaps(from: copy)
         }
         if copy.layout.records.isEmpty && (!allowEmpty || !copy.complete) { return current }

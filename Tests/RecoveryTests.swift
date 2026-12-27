@@ -224,4 +224,67 @@ struct RecoveryTests {
         _ = try store.restore()
         #expect(store.recoveryMessage == nil)
     }
+
+    private func damaged(_ rows: [Any], at file: URL) throws {
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "floating": false, "records": rows
+        ] as [String: Any]).write(to: file)
+    }
+
+    @Test("현재 항목을 모두 읽지 못하면 잘못된 경로에 관계없이 정상 백업을 사용한다",
+          arguments: ["bad", "/unknown"])
+    func unusablePrimary(_ path: String) throws {
+        try damaged([["path": path]], at: store.current)
+        let result = try #require(try store.restore())
+        #expect(result.records.first?.path == env.item.path)
+        #expect(result.floating)
+    }
+
+    @Test("서로 다른 행이 손상된 사본을 합치고 최신 상태와 원래 순서를 유지한다")
+    func complementaryCopies() throws {
+        let b = env.item.replacingPath(with: "/b")
+        var latest = env.item
+        latest.rect.origin.x = 321
+        let aRow = try JSONSerialization.jsonObject(with: JSONEncoder().encode(latest))
+        let bRow = try JSONSerialization.jsonObject(with: JSONEncoder().encode(b))
+        try damaged([aRow, ["path": b.path]], at: store.current)
+        try damaged([bRow, ["path": latest.path]], at: store.backup)
+        for _ in 0..<2 {
+            let result = try #require(try store.restore())
+            #expect(result.records.map(\.path) == [latest.path, b.path])
+            #expect(result.records.first?.rect == latest.rect)
+        }
+        #expect(try store.read(store.backup).records.count == 2)
+    }
+
+    @Test("백업의 손상 행과 정상 행에 같은 경로가 있으면 직전 설정에서 찾는다")
+    func ambiguousPartialCopy() throws {
+        var b = env.item.replacingPath(with: "/b")
+        let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env.item))
+        let bRow = try JSONSerialization.jsonObject(with: JSONEncoder().encode(b))
+        try damaged([row, ["path": b.path]], at: store.current)
+        try damaged([bRow, ["path": b.path]], at: store.backup)
+        b.rect.origin.x = 812
+        try JSONEncoder().encode(Layout(records: [b], floating: false)).write(to: store.previous)
+        let result = try #require(try store.restore())
+        #expect(result.records.last?.rect == b.rect)
+    }
+
+    @Test("백업과 직전 설정을 차례로 사용해도 원래 행 순서를 지킨다")
+    func combineThreeCopies() throws {
+        let a = env.item
+        let b = a.replacingPath(with: "/b")
+        let c = a.replacingPath(with: "/c")
+        let encoder = JSONEncoder()
+        let aRow = try JSONSerialization.jsonObject(with: encoder.encode(a))
+        let bRow = try JSONSerialization.jsonObject(with: encoder.encode(b))
+        try damaged([["path": c.path], aRow, ["path": b.path]], at: store.current)
+        try damaged([bRow, NSNull()], at: store.backup)
+        let previous = try encoder.encode(Layout(records: [c], floating: true))
+        try previous.write(to: store.previous)
+        let result = try #require(try store.restore())
+        #expect(result.records.map(\.path) == [c.path, a.path, b.path])
+        #expect(!result.floating)
+        #expect(try Data(contentsOf: store.previous) == previous)
+    }
 }
