@@ -107,11 +107,9 @@ final class StickerManager: NSObject {
             do {
                 let loaded = try await loader.load(
                     url, archiveIn: store.root, maxPixel: pixelLimit(for: entry?.record))
-                let record = Record(
-                    path: loaded.path,
-                    rect: entry?.record.rect ?? CGRect(origin: windows.nextOrigin(), size: .zero),
-                    locked: entry?.record.locked ?? false, preferred: entry?.record.preferred,
-                    displayType: entry?.record.displayType ?? windows.defaultDisplayType)
+                let record = entry?.record.replacingPath(with: loaded.path) ?? Record(
+                    path: loaded.path, rect: CGRect(origin: windows.nextOrigin(), size: .zero),
+                    locked: false, displayType: windows.defaultDisplayType)
                 windows.insert(record, image: loaded.image, replacing: entry)
                 refresh()
             } catch { report(error) }

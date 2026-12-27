@@ -207,4 +207,21 @@ struct RecoveryTests {
         #expect(result.records.first?.rect == latest.rect)
         #expect(try store.read(store.backup).floating)
     }
+
+    @Test("복구되지 않은 항목만 제외 수에 반영하고 재실행 시 안내를 지운다")
+    func remainingGaps() throws {
+        let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env.item))
+        var other = env.item
+        other.path += ".other"
+        try JSONEncoder().encode(Layout(records: [other], floating: false)).write(to: store.backup)
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "floating": false,
+            "records": [NSNull(), row, ["path": other.path], ["path": "/missing"]] as [Any]
+        ] as [String: Any]).write(to: store.current)
+        let layout = try #require(try store.restore())
+        #expect(layout.records.map(\.path) == [env.item.path, other.path])
+        #expect(store.recoveryMessage?.contains("손상된 항목 2개") == true)
+        _ = try store.restore()
+        #expect(store.recoveryMessage == nil)
+    }
 }

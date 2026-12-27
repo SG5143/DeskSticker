@@ -27,6 +27,12 @@ struct Record: Codable {
     var locked: Bool
     var preferred: PreferredPlacement? = nil
     var displayType: DisplayType = .desktop
+
+    func replacingPath(with path: String) -> Record {
+        var copy = self
+        copy.path = path
+        return copy
+    }
 }
 
 struct PreferredPlacement: Codable {
@@ -78,13 +84,14 @@ final class StickerStore {
 
     private struct Candidate {
         let layout: Layout
-        let skipped: Int
-        var complete = true
 
         // 손상된 행의 원래 순서와 남아 있는 경로를 보관한다
         var gaps: [Int: String] = [:]
 
         var missingDefaultVersion: Int?
+
+        var skipped: Int { gaps.count }
+        var complete: Bool { gaps.isEmpty && missingDefaultVersion == nil }
 
         func fillingGaps(from source: Candidate) -> Candidate {
             guard source.complete else { return self }
@@ -119,7 +126,7 @@ final class StickerStore {
                 for index in records.indices { records[index].displayType = DisplayType(floating: floating) }
             }
             return Candidate(layout: Layout(records: records, floating: floating),
-                skipped: remaining.count, complete: remaining.isEmpty, gaps: remaining)
+                gaps: remaining)
         }
     }
 
@@ -159,12 +166,12 @@ final class StickerStore {
             if let old = try? decoder.decode(LegacyLayout.self, from: data) {
                 let records = old.records.map { $0.migrated(floating: old.floating) }
                 if records.allSatisfy(valid) {
-                    return Candidate(layout: Layout(records: records, floating: old.floating), skipped: 0)
+                    return Candidate(layout: Layout(records: records, floating: old.floating))
                 }
             }
         case 2:
             if let layout = try? decoder.decode(Layout.self, from: data), layout.records.allSatisfy(valid) {
-                return Candidate(layout: layout, skipped: 0)
+                return Candidate(layout: layout)
             }
         default:
             throw StoreError.unsupported(header.version)
@@ -177,29 +184,33 @@ final class StickerStore {
             CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil
         }
         let floating = flag ?? false
+        guard flag != nil || !rows.isEmpty else { return nil }
         var gaps = [Int: String]()
-        let records = rows.enumerated().compactMap { index, row -> Record? in
-            gaps[index] = (row as? [String: Any])?["path"] as? String ?? ""
-            guard let fields = row as? [String: Any],
-                let bytes = try? JSONSerialization.data(withJSONObject: fields)
-            else { return nil }
-            let record: Record?
-            if header.version == 1 {
-                record = (try? decoder.decode(LegacyRecord.self, from: bytes))?.migrated(floating: floating)
+        var records = [Record]()
+        records.reserveCapacity(rows.count)
+        for (index, row) in rows.enumerated() {
+            let fields = row as? [String: Any]
+            if let fields, let record = decodeRow(fields, version: header.version,
+                floating: floating, decoder: decoder), valid(record)
+            {
+                records.append(record)
             } else {
-                record = try? decoder.decode(Record.self, from: bytes)
+                gaps[index] = fields?["path"] as? String ?? ""
             }
-            guard let record, valid(record) else { return nil }
-            gaps.removeValue(forKey: index)
-            return record
         }
-        // 모든 항목이 손상돼도 빈 목록으로 저장하지 않음
-        let complete = flag != nil && records.count == rows.count
-        guard complete || !rows.isEmpty else { return nil }
         return Candidate(
-            layout: Layout(records: records, floating: floating),
-            skipped: rows.count - records.count, complete: complete, gaps: gaps,
+            layout: Layout(records: records, floating: floating), gaps: gaps,
             missingDefaultVersion: flag == nil ? header.version : nil)
+    }
+
+    private func decodeRow(
+        _ fields: [String: Any], version: Int, floating: Bool, decoder: JSONDecoder
+    ) -> Record? {
+        guard let bytes = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+        if version == 1 {
+            return (try? decoder.decode(LegacyRecord.self, from: bytes))?.migrated(floating: floating)
+        }
+        return try? decoder.decode(Record.self, from: bytes)
     }
 
     func read(_ file: URL) throws -> Layout {

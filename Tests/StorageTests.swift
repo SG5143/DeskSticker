@@ -53,4 +53,23 @@ struct StorageTests {
         #expect(throws: (any Error).self) { try store.save(invalid) }
         #expect(try store.read(store.current).records.first?.rect == env.item.rect)
     }
+
+    @Test("재연결을 반복해도 경로 외의 설정과 원본은 유지한다")
+    func reconnectPath() throws {
+        var original = env.item
+        original.displayType = .overlay
+        original.preferred = PreferredPlacement(displayID: "external", frame: original.rect)
+        var copy = original
+        for name in ["first.png", "second.png"] {
+            let path = env.root.appendingPathComponent(name).path
+            copy = copy.replacingPath(with: path)
+            #expect(copy.path == path)
+            #expect(copy.rect == original.rect)
+            #expect(copy.locked == original.locked)
+            #expect(copy.displayType == .overlay)
+            #expect(copy.preferred?.displayID == "external")
+            #expect(copy.preferred?.frame == original.rect)
+            #expect(original.path == env.item.path)
+        }
+    }
 }
