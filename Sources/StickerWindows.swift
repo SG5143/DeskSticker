@@ -14,7 +14,14 @@ final class StickerEntry {
     var name: String { URL(fileURLWithPath: record.path).deletingPathExtension().lastPathComponent }
     var snapshot: Record {
         guard let panel, let view else { return record }
-        return Record(path: record.path, rect: panel.frame, locked: view.locked, preferred: record.preferred)
+        var snapshot = record
+        snapshot.rect = panel.frame
+        snapshot.locked = view.locked
+        return snapshot
+    }
+
+    func setDisplayType(_ type: DisplayType) {
+        record.displayType = type
     }
 
     func rememberPosition(on displays: [StickerDisplay]) {
@@ -37,11 +44,16 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     private(set) var entries: [StickerEntry] = [] {
         didSet { entriesRevision &+= 1 }
     }
-    var floating = false {
+    private(set) var defaultDisplayType: DisplayType = .desktop {
         didSet { for entry in entries { entry.panel?.level = level } }
     }
+    func toggleLevel() {
+        defaultDisplayType = defaultDisplayType == .desktop ? .overlay : .desktop
+        for entry in entries { entry.setDisplayType(defaultDisplayType) }
+    }
+
     weak var owner: StickerManager?
-    var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: floating) }
+    var layout: Layout { Layout(records: entries.map { $0.snapshot }, floating: defaultDisplayType == .overlay) }
     var connectedDisplays: () -> [StickerDisplay] = { StickerDisplay.connected }
     var windowSnapshot = WindowCoverage.snapshot
     // 창 관리 객체가 다른 스레드에서 해제돼도 타이머는 메인에서 정리한다.
@@ -210,7 +222,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
         entries.forEach { $0.close() }
         entries.removeAll()
         monitorCoverage()
-        floating = layout.floating
+        defaultDisplayType = layout.defaultDisplayType
         for record in layout.records {
             entries.append(StickerEntry(record))
         }
@@ -256,7 +268,7 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
 
     var level: NSWindow.Level {
-        floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        defaultDisplayType == .overlay ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
     }
 
     private func makeWindow(_ record: Record, image: StickerImage) -> StickerEntry {

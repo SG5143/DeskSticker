@@ -33,6 +33,7 @@ extension WindowTests {
             remove.removeSticker()
             let saved = try session.store.read(session.store.current)
             #expect(saved.floating)
+            #expect(saved.records.first?.displayType == .overlay)
             #expect(saved.records.count == 1)
             #expect(saved.records.first?.path == first.record.path)
             #expect(try session.store.read(session.store.previous).records.count == 2)

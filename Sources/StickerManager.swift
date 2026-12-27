@@ -85,7 +85,7 @@ final class StickerManager: NSObject {
     }
 
     @objc func toggleLevel() {
-        windows.floating.toggle()
+        windows.toggleLevel()
         changed()
     }
 
@@ -110,7 +110,8 @@ final class StickerManager: NSObject {
                 let record = Record(
                     path: loaded.path,
                     rect: entry?.record.rect ?? CGRect(origin: windows.nextOrigin(), size: .zero),
-                    locked: entry?.record.locked ?? false, preferred: entry?.record.preferred)
+                    locked: entry?.record.locked ?? false, preferred: entry?.record.preferred,
+                    displayType: entry?.record.displayType ?? windows.defaultDisplayType)
                 windows.insert(record, image: loaded.image, replacing: entry)
                 refresh()
             } catch { report(error) }

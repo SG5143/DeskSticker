@@ -1,11 +1,32 @@
 import CoreGraphics
 import Foundation
 
-struct Record: Codable {
+enum DisplayType: String, Codable {
+    case desktop
+    case overlay
+
+    init(floating: Bool) {
+        self = floating ? .overlay : .desktop
+    }
+}
+
+struct LegacyRecord: Decodable {
     let path: String
+    let rect: CGRect
+    let locked: Bool
+    let preferred: PreferredPlacement?
+
+    func migrated(floating: Bool) -> Record {
+        Record(path: path, rect: rect, locked: locked, preferred: preferred, displayType: DisplayType(floating: floating))
+    }
+}
+
+struct Record: Codable {
+    var path: String
     var rect: CGRect
     var locked: Bool
     var preferred: PreferredPlacement? = nil
+    var displayType: DisplayType = .desktop
 }
 
 struct PreferredPlacement: Codable {
@@ -14,9 +35,12 @@ struct PreferredPlacement: Codable {
 }
 
 struct Layout: Codable {
-    var version = 1
+    static let currentVersion = 2
+    var version = currentVersion
     var records: [Record]
-    var floating: Bool
+    // 버전 2의 저장 키를 유지하고 개별 항목의 유형과 구분한다
+    private(set) var floating: Bool
+    var defaultDisplayType: DisplayType { DisplayType(floating: floating) }
 }
 
 final class StickerStore {
@@ -47,10 +71,56 @@ final class StickerStore {
         let version: Int
     }
 
+    private struct LegacyLayout: Decodable {
+        let floating: Bool
+        let records: [LegacyRecord]
+    }
+
     private struct Candidate {
         let layout: Layout
         let skipped: Int
         var complete = true
+
+        // 손상된 행의 원래 순서와 남아 있는 경로를 보관한다
+        var gaps: [Int: String] = [:]
+
+        var missingDefaultVersion: Int?
+
+        func fillingGaps(from source: Candidate) -> Candidate {
+            guard source.complete else { return self }
+            let fallback = source.layout.records
+            let total = layout.records.count + skipped
+            var current = layout.records.makeIterator()
+            var rows = (0..<total).map { gaps[$0] == nil ? current.next() : nil }
+            let aligned = total == fallback.count && rows.indices.allSatisfy { index in
+                let path = rows[index]?.path ?? gaps[index] ?? ""
+                return path.isEmpty || path == fallback[index].path
+            }
+            // 순서가 다르면 양쪽에서 한 번만 나타나는 경로로 연결한다
+            let copies = Dictionary(grouping: fallback, by: \.path)
+            let paths = layout.records.map(\.path) + Array(gaps.values)
+            let counts = Dictionary(grouping: paths, by: { $0 })
+            var remaining = gaps
+            for (index, path) in gaps {
+                if !path.isEmpty, counts[path]?.count == 1,
+                    let matches = copies[path], matches.count == 1 {
+                    rows[index] = matches[0]
+                } else if path.isEmpty, aligned, !layout.records.isEmpty,
+                    copies[fallback[index].path]?.count == 1 {
+                    rows[index] = fallback[index]
+                } else {
+                    continue
+                }
+                remaining.removeValue(forKey: index)
+            }
+            let floating = missingDefaultVersion == nil ? layout.floating : source.layout.floating
+            var records = rows.compactMap { $0 }
+            if missingDefaultVersion == 1 {
+                for index in records.indices { records[index].displayType = DisplayType(floating: floating) }
+            }
+            return Candidate(layout: Layout(records: records, floating: floating),
+                skipped: remaining.count, complete: remaining.isEmpty, gaps: remaining)
+        }
     }
 
     private enum StoreError: LocalizedError {
@@ -84,25 +154,52 @@ final class StickerStore {
     private func inspect(_ data: Data) throws -> Candidate? {
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(Header.self, from: data) else { return nil }
-        guard header.version == 1 else { throw StoreError.unsupported(header.version) }
-        if let layout = try? decoder.decode(Layout.self, from: data), layout.records.allSatisfy(valid) {
-            return Candidate(layout: layout, skipped: 0)
+        switch header.version {
+        case 1:
+            if let old = try? decoder.decode(LegacyLayout.self, from: data) {
+                let records = old.records.map { $0.migrated(floating: old.floating) }
+                if records.allSatisfy(valid) {
+                    return Candidate(layout: Layout(records: records, floating: old.floating), skipped: 0)
+                }
+            }
+        case 2:
+            if let layout = try? decoder.decode(Layout.self, from: data), layout.records.allSatisfy(valid) {
+                return Candidate(layout: layout, skipped: 0)
+            }
+        default:
+            throw StoreError.unsupported(header.version)
         }
+        // 전체를 읽을 수 없을 때만 항목별로 복구한다
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let rows = object["records"] as? [Any]
         else { return nil }
-        let records = rows.compactMap { row -> Record? in
+        let flag = (object["floating"] as? NSNumber).flatMap {
+            CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil
+        }
+        let floating = flag ?? false
+        var gaps = [Int: String]()
+        let records = rows.enumerated().compactMap { index, row -> Record? in
+            gaps[index] = (row as? [String: Any])?["path"] as? String ?? ""
             guard let fields = row as? [String: Any],
-                let bytes = try? JSONSerialization.data(withJSONObject: fields),
-                let record = try? decoder.decode(Record.self, from: bytes), valid(record)
+                let bytes = try? JSONSerialization.data(withJSONObject: fields)
             else { return nil }
+            let record: Record?
+            if header.version == 1 {
+                record = (try? decoder.decode(LegacyRecord.self, from: bytes))?.migrated(floating: floating)
+            } else {
+                record = try? decoder.decode(Record.self, from: bytes)
+            }
+            guard let record, valid(record) else { return nil }
+            gaps.removeValue(forKey: index)
             return record
         }
         // 모든 항목이 손상돼도 빈 목록으로 저장하지 않음
-        guard !records.isEmpty else { return nil }
+        let complete = flag != nil && records.count == rows.count
+        guard complete || !rows.isEmpty else { return nil }
         return Candidate(
-            layout: Layout(records: records, floating: object["floating"] as? Bool ?? false),
-            skipped: rows.count - records.count, complete: false)
+            layout: Layout(records: records, floating: floating),
+            skipped: rows.count - records.count, complete: complete, gaps: gaps,
+            missingDefaultVersion: flag == nil ? header.version : nil)
     }
 
     func read(_ file: URL) throws -> Layout {
@@ -116,7 +213,7 @@ final class StickerStore {
     }
 
     private func encode(_ layout: Layout) throws -> Data {
-        guard layout.version == 1, layout.records.allSatisfy(valid) else {
+        guard layout.version == Layout.currentVersion, layout.records.allSatisfy(valid) else {
             throw StoreError.invalidLayout
         }
         let encoder = JSONEncoder()
@@ -129,56 +226,71 @@ final class StickerStore {
         try data.write(to: root.appendingPathComponent(name), options: .atomic)
     }
 
+    private struct Recovery {
+        let candidate: Candidate
+        let message: String?
+    }
+
+    // 후보 선택은 파일을 읽거나 쓰지 않는다
+    private static func choose(_ current: Candidate?, copy: Candidate?, allowEmpty: Bool) -> Candidate? {
+        guard let copy else { return current }
+        if let current, !current.layout.records.isEmpty || current.gaps.values.contains(where: { !$0.isEmpty }) {
+            return current.fillingGaps(from: copy)
+        }
+        if copy.layout.records.isEmpty && (!allowEmpty || !copy.complete) { return current }
+        return copy
+    }
+
+    private static func decision(_ candidate: Candidate?, primaryOK: Bool, backupOK: Bool,
+        usedPrevious: Bool) throws -> Recovery {
+        guard let candidate, candidate.complete || !candidate.layout.records.isEmpty else {
+            throw StoreError.unrecoverable
+        }
+        let message: String?
+        if primaryOK {
+            message = backupOK ? nil : "현재 설정으로 백업을 다시 만들었습니다."
+        } else if candidate.skipped > 0 {
+            message = "스티커 \(candidate.layout.records.count)개를 복구했습니다. 손상된 항목 \(candidate.skipped)개는 제외했습니다."
+        } else if !candidate.complete {
+            message = "스티커 설정 일부를 복구했습니다."
+        } else {
+            message = usedPrevious ? "직전 설정에서 복구했습니다." : "백업에서 복구했습니다."
+        }
+        return Recovery(candidate: candidate, message: message)
+    }
+
     func restore() throws -> Layout? {
         recoveryMessage = nil
         let primary = try contents(current)
         let mirror = try contents(backup)
         let first = try primary.flatMap(inspect)
         let second = try mirror.flatMap(inspect)
-        let candidates = [first, second].compactMap { $0 }
-        // 오래된 백업으로 현재 스티커가 사라지지 않게 확인
-        let survivingPaths = first?.layout.records.map { $0.path } ?? []
-        var selected = candidates.first {
-            $0.complete && Set($0.layout.records.map { $0.path }).isSuperset(of: survivingPaths)
-        }
-        var usedPrevious = false
-        if selected == nil {
+        let primaryOK = first?.complete == true
+        let backupOK = second?.complete == true
+        var selected = primaryOK ? first : Self.choose(first, copy: second, allowEmpty: primary == nil)
+        let needsPrevious = selected?.complete != true
+        if needsPrevious {
             let old = try contents(previous)
             if primary == nil && mirror == nil && old == nil { return nil }
-            let prior = try old.flatMap(inspect)
-            // 현재 스티커를 모두 포함하고 더 많이 복구할 수 있으면 직전 설정 사용
-            selected = candidates.filter {
-                Set($0.layout.records.map { $0.path }).isSuperset(of: survivingPaths)
-            }.max { $0.layout.records.count < $1.layout.records.count }
-            let surviving = selected?.layout.records ?? []
-            if let prior,
-                selected == nil
-                    || (prior.layout.records.count > surviving.count
-                        && Set(prior.layout.records.map { $0.path }).isSuperset(of: surviving.map { $0.path }))
-            {
-                selected = prior
-                usedPrevious = true
-            }
+            selected = Self.choose(selected, copy: try old.flatMap(inspect), allowEmpty: primary == nil && mirror == nil)
         }
-        guard let selected else { throw StoreError.unrecoverable }
-        let data = try encode(selected.layout)
-        if let primary, first?.complete != true { try preserve(primary, from: current) }
-        if let mirror, second?.complete != true { try preserve(mirror, from: backup) }
-        if first?.complete != true {
-            recoveryMessage = usedPrevious ? "직전 설정에서 복구했습니다." : "백업에서 복구했습니다."
-            if !selected.complete {
-                recoveryMessage = "스티커 설정 일부를 복구했습니다."
-            }
-            if selected.skipped > 0 {
-                recoveryMessage =
-                    "스티커 \(selected.layout.records.count)개를 복구했습니다. 손상된 항목 \(selected.skipped)개는 제외했습니다."
-            }
-        } else if second?.complete != true {
-            recoveryMessage = "현재 설정으로 백업을 다시 만들었습니다."
+        let result = try Self.decision(selected, primaryOK: primaryOK, backupOK: backupOK, usedPrevious: needsPrevious)
+        try persistRecovery(result.candidate.layout, primary: primary, mirror: mirror,
+            primaryOK: primaryOK, backupOK: backupOK)
+        recoveryMessage = result.message
+        return result.candidate.layout
+    }
+
+    private func persistRecovery(_ layout: Layout, primary: Data?, mirror: Data?,
+        primaryOK: Bool, backupOK: Bool) throws {
+        let data = try encode(layout)
+        if let primary, !primaryOK { try preserve(primary, from: current) }
+        // 부분 복구 결과로 정상 백업을 교체하기 전에 원본도 보호한다
+        if let mirror, !backupOK || (!primaryOK && primary != nil && mirror != data) {
+            try preserve(mirror, from: backup)
         }
         if primary != data { try data.write(to: current, options: .atomic) }
         if mirror != data { try data.write(to: backup, options: .atomic) }
-        return selected.layout
     }
 
     enum SaveReason {

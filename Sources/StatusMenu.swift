@@ -45,7 +45,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
 
         menu.action(
-            "다른 창 위에 표시", manager, #selector(StickerManager.toggleLevel), checked: manager.windows.floating)
+            "다른 창 위에 표시", manager, #selector(StickerManager.toggleLevel), checked: manager.windows.defaultDisplayType == .overlay)
 
         menu.action("로그인 시 자동 실행", login, #selector(LoginManager.toggleLogin))
 

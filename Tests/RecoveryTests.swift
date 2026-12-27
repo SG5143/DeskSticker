@@ -28,11 +28,10 @@ struct RecoveryTests {
     @Test("기본 설정과 백업이 모두 손상되면 직전 설정을 사용한다")
     func restorePrevious() throws {
         try store.save(env.empty)
-        try store.save(env.layout)
         try broken.write(to: store.current)
         try broken.write(to: store.backup)
         let layout = try #require(try store.restore())
-        #expect(layout.records.isEmpty)
+        #expect(layout.records.first?.path == env.item.path)
     }
 
     @Test("복구할 파일이 없으면 손상된 원본을 유지한다")
@@ -52,6 +51,7 @@ struct RecoveryTests {
         #expect(layout.records.count == 1)
         #expect(layout.records.first?.locked == true)
         #expect(layout.floating)
+        #expect(layout.records.first?.displayType == .overlay)
         #expect(store.recoveryMessage != nil)
         let preserved = try FileManager.default.contentsOfDirectory(
             at: store.root, includingPropertiesForKeys: nil
@@ -75,7 +75,7 @@ struct RecoveryTests {
 
     @Test("지원하지 않는 버전은 원본을 보존한다")
     func futureVersion() throws {
-        let future = Data(#"{"version":2,"stickers":"new format"}"#.utf8)
+        let future = Data(#"{"version":3,"stickers":"new format"}"#.utf8)
         try future.write(to: store.current)
         #expect(throws: (any Error).self) { try store.restore() }
         #expect(try Data(contentsOf: store.current) == future)
@@ -93,5 +93,118 @@ struct RecoveryTests {
         try broken.write(to: store.current)
         #expect(throws: (any Error).self) { try store.save(env.empty) }
         #expect(try Data(contentsOf: store.current) == broken)
+    }
+
+    @Test("잘린 설정을 빈 백업이나 빈 직전 설정으로 덮어쓰지 않는다")
+    func truncated() throws {
+        let truncated = Data(#"{"version":2,"records":["#.utf8)
+        try truncated.write(to: store.current)
+        let empty = try JSONEncoder().encode(env.empty)
+        try empty.write(to: store.backup)
+        try empty.write(to: store.previous)
+        #expect(throws: (any Error).self) { try store.restore() }
+        #expect(try Data(contentsOf: store.current) == truncated)
+        try JSONEncoder().encode(env.layout).write(to: store.previous)
+        #expect(try store.restore()?.records.first?.path == env.item.path)
+    }
+
+    @Test("정상 항목은 최신 상태를 유지하고 손상된 자리만 복구한다", arguments: [true, false])
+    func keepLatest(_ useBackup: Bool) throws {
+        var other = env.item
+        other.path += ".other"
+        let copy = Layout(records: [other, env.item], floating: true)
+        try JSONEncoder().encode(copy).write(to: useBackup ? store.backup : store.previous)
+        var latest = env.item
+        latest.rect.origin.x = 99
+        latest.locked.toggle()
+        latest.displayType = .overlay
+        let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(latest))
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "floating": false, "records": [NSNull(), row]
+        ] as [String: Any]).write(to: store.current)
+        for _ in 0..<2 {
+            let restored = try #require(try store.restore())
+            #expect(restored.records.map(\.path) == [other.path, latest.path])
+            #expect(restored.records.last?.rect == latest.rect)
+            #expect(restored.records.last?.locked == latest.locked)
+            #expect(restored.records.last?.displayType == .overlay)
+            #expect(!restored.floating)
+        }
+    }
+
+    @Test("동일한 경로와 유형의 오래된 백업이 최신 위치와 고정을 되돌리지 않는다")
+    func staleState() throws {
+        var latest = env.item
+        latest.rect.origin.x = 99
+        latest.locked.toggle()
+        let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(latest))
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "floating": true, "records": [row, NSNull()]
+        ] as [String: Any]).write(to: store.current)
+        let restored = try #require(try store.restore())
+        #expect(restored.records.count == 1)
+        #expect(restored.records.first?.rect == latest.rect)
+        #expect(restored.records.first?.locked == latest.locked)
+        #expect(try store.read(store.backup).records.first?.rect == latest.rect)
+    }
+
+    @Test("길이와 순서가 다른 백업에서 경로로 복구하고 나머지 원본을 보존한다")
+    func recoverByPath() throws {
+        var b = env.item
+        b.path += ".b"
+        b.displayType = .overlay
+        var extra = b
+        extra.path += ".extra"
+        let backup = try JSONEncoder().encode(Layout(records: [b, extra, env.item], floating: true))
+        try backup.write(to: store.backup)
+        var latest = env.item
+        latest.rect.origin.x = 91
+        let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(latest))
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "floating": false,
+            "records": [row, ["path": b.path], NSNull(), NSNull()] as [Any]
+        ] as [String: Any]).write(to: store.current)
+        for _ in 0..<2 {
+            let result = try #require(try store.restore())
+            #expect(result.records.map(\.path) == [latest.path, b.path])
+            #expect(result.records.first?.rect == latest.rect)
+            #expect(result.records.last?.displayType == .overlay)
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys: nil)
+        let saved = try #require(files.first { $0.lastPathComponent.hasPrefix("damaged-backup-") })
+        #expect(try Data(contentsOf: saved) == backup)
+    }
+
+    @Test("중복된 경로는 임의로 연결하지 않는다")
+    func ambiguous() throws {
+        var b = env.item
+        b.path += ".b"
+        try JSONEncoder().encode(Layout(records: [env.item, b, b], floating: false)).write(to: store.backup)
+        let row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env.item))
+        try JSONSerialization.data(withJSONObject: [
+            "version": 2, "floating": false, "records": [row, ["path": b.path]] as [Any]
+        ] as [String: Any]).write(to: store.current)
+        let result = try #require(try store.restore())
+        #expect(result.records.map(\.path) == [env.item.path])
+    }
+
+    @Test("이전 표시 값이 없거나 잘못되면 정상 사본에서 복구한다", arguments: [true, false])
+    func legacyFlag(_ usePrevious: Bool) throws {
+        if usePrevious {
+            try JSONEncoder().encode(env.layout).write(to: store.previous)
+            try broken.write(to: store.backup)
+        }
+        var latest = env.item
+        latest.rect.origin.x = 123
+        var row = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(latest)) as? [String: Any])
+        row.removeValue(forKey: "displayType")
+        var object: [String: Any] = ["version": 1, "records": [row]]
+        if usePrevious { object["floating"] = 0 }
+        try JSONSerialization.data(withJSONObject: object).write(to: store.current)
+        let result = try #require(try store.restore())
+        #expect(result.floating)
+        #expect(result.records.first?.displayType == .overlay)
+        #expect(result.records.first?.rect == latest.rect)
+        #expect(try store.read(store.backup).floating)
     }
 }
