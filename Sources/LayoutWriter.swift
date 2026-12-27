@@ -99,7 +99,7 @@ final class LayoutWriter {
     // 종료와 동기 테스트에서만 사용한다
     func flush() { queue.sync {} }
 
-    func perform<T: Sendable>(_ work: @escaping @Sendable (StickerStore) throws -> T) async throws -> T {
+    func performAfterPendingSaves<T: Sendable>(_ work: @escaping @Sendable (StickerStore) throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             do {
                 try submit(.operation { store in

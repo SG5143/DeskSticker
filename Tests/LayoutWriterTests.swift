@@ -17,7 +17,7 @@ import Testing
                 if case .failure(let error) = result { Issue.record(error) }
             }
         }
-        let current = try await writer.perform { try $0.read($0.current) }
+        let current = try await writer.performAfterPendingSaves { try $0.read($0.current) }
         #expect(current.records.first?.rect.origin.x == 19)
         layout.records[0].rect.origin.x = 20
         writer.save(layout, reason: .automatic) { _ in }
@@ -65,7 +65,7 @@ import Testing
         let env = try TestEnvironment()
         let writer = LayoutWriter(root: env.store.root)
         writer.save(env.layout, reason: .userChange) { _ in }
-        let unused = try await writer.perform { [layout = env.layout] store in
+        let unused = try await writer.performAfterPendingSaves { [layout = env.layout] store in
             try store.unusedImages(displayed: layout)
         }
         #expect(unused.isEmpty)
@@ -83,7 +83,7 @@ import Testing
             layout.records[0].rect.origin.x = CGFloat(index)
             writer.save(layout, reason: index == 100 ? .userChange : .automatic) { _ in }
         }
-        let previous = try await writer.perform { try $0.read($0.previous) }
+        let previous = try await writer.performAfterPendingSaves { try $0.read($0.previous) }
         #expect(previous.records.first?.rect.origin.x == 99)
         #expect(try env.store.read(env.store.current).records.first?.rect.origin.x == 199)
     }
@@ -95,12 +95,12 @@ import Testing
         var count = 0
         manager.onSaveError = { _ in count += 1 }
         let failure = CocoaError(.fileWriteNoPermission)
-        for _ in 0..<10 { manager.handleSave(.failure(failure)) }
+        for _ in 0..<10 { manager.handleSaveResult(.failure(failure)) }
         #expect(count == 1)
-        manager.handleSave(.failure(CocoaError(.fileWriteOutOfSpace)))
+        manager.handleSaveResult(.failure(CocoaError(.fileWriteOutOfSpace)))
         #expect(count == 2)
-        manager.handleSave(.success(false))
-        manager.handleSave(.failure(CocoaError(.fileWriteOutOfSpace)))
+        manager.handleSaveResult(.success(false))
+        manager.handleSaveResult(.failure(CocoaError(.fileWriteOutOfSpace)))
         #expect(count == 3)
     }
 

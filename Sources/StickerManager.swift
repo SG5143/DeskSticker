@@ -7,14 +7,12 @@ final class StickerManager: NSObject {
     private let writer: LayoutWriter
     private var lastSaveError: NSError?
     var onSaveError: ((Error) -> Void)?
-    private var saveRevision = 0
-    private var deferredSave: StickerStore.SaveReason?
-    private var committing = false
+    private var saveState = LayoutSaveState()
     private let router = MouseEventRouter()
     var needsRightClickAccess: Bool { router.needsPermission }
     var onMenuChange: (() -> Void)?
     private(set) var recoveryMessage: String?
-    private(set) var ready = false
+    var ready: Bool { saveState.isReady }
     private(set) var restoring = false
     private(set) var imports = 0
     private(set) var cleaning = false
@@ -37,13 +35,14 @@ final class StickerManager: NSObject {
     }
 
     func start() async throws {
-        ready = false
-        let (layout, message) = try await writer.perform { [origin = windows.nextOrigin()] store in
+        saveState.beginLoading()
+        let (layout, message) = try await writer.performAfterPendingSaves { [origin = windows.nextOrigin()] store in
             let layout = try store.loadInitialLayout(defaultOrigin: origin)
             return (layout, store.recoveryMessage)
         }
         recoveryMessage = message
         windows.replace(with: layout)
+        saveState.finishLoading()
         await loadWindows()
     }
 
@@ -51,7 +50,6 @@ final class StickerManager: NSObject {
         restoring = true
 
         // 읽지 못한 파일도 목록에 남겨 다시 연결할 수 있게 한다.
-        ready = true
         refresh()
         for entry in windows.entries {
             let url = URL(fileURLWithPath: entry.record.path)
@@ -80,18 +78,17 @@ final class StickerManager: NSObject {
     }
 
     func save(reason: StickerStore.SaveReason = .userChange) {
-        saveRevision &+= 1
-        if committing {
-            if deferredSave != .userChange { deferredSave = reason }
-            return
-        }
-        guard ready else { return }
+        guard saveState.requestSave(reason) else { return }
+        enqueueSave(reason)
+    }
+
+    private func enqueueSave(_ reason: StickerStore.SaveReason) {
         writer.save(windows.layout, reason: reason) { [weak self] result in
-            self?.handleSave(result)
+            self?.handleSaveResult(result)
         }
     }
 
-    func handleSave(_ result: Result<Bool, Error>) {
+    func handleSaveResult(_ result: Result<Bool, Error>) {
         switch result {
         case .success(let createdPrevious):
             lastSaveError = nil
@@ -110,33 +107,29 @@ final class StickerManager: NSObject {
 
     func saveBeforeTermination() {
         flushSaves()
-        guard ready, !committing else { return }
+        guard ready else { return }
         do { try store.save(windows.layout, reason: .automatic) }
-        catch { handleSave(.failure(error)) }
+        catch { handleSaveResult(.failure(error)) }
     }
 
     // 저장 결과가 확정되기 전에는 이전 창 목록을 다시 기록하지 않는다
-    private func commit(_ layout: Layout, removing entry: StickerEntry? = nil) async throws {
-        committing = true
-        ready = false
+    private func saveAndApply(_ layout: Layout, removing entry: StickerEntry? = nil) async throws {
+        saveState.beginApplying()
         onMenuChange?()
+        var replacedLayout = false
         defer {
-            committing = false
-            ready = true
-            if let reason = deferredSave {
-                deferredSave = nil
-                save(reason: reason)
+            if let reason = saveState.finishApplying(replacedLayout: replacedLayout) {
+                enqueueSave(reason)
             }
             refresh()
         }
-        try await writer.perform { try $0.save(layout) }
+        try await writer.performAfterPendingSaves { try $0.save(layout) }
         lastSaveError = nil
         if let entry {
             windows.removeMissing(entry)
         } else {
-            // 새 창을 만들기 전에 이전 창의 자동 배치 요청을 정리한다
-            deferredSave = nil
             windows.replace(with: layout)
+            replacedLayout = true
         }
     }
 
@@ -189,7 +182,7 @@ final class StickerManager: NSObject {
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
-            do { try await removeMissing(entry) } catch { handleSave(.failure(error)) }
+            do { try await removeMissing(entry) } catch { handleSaveResult(.failure(error)) }
         }
     }
 
@@ -198,7 +191,7 @@ final class StickerManager: NSObject {
             let index = windows.entries.firstIndex(where: { $0 === entry }) else { return }
         var layout = windows.layout
         layout.records.remove(at: index)
-        try await commit(layout, removing: entry)
+        try await saveAndApply(layout, removing: entry)
     }
 
     @objc func reconnect(_ sender: NSMenuItem) {
@@ -226,7 +219,7 @@ final class StickerManager: NSObject {
                 onMenuChange?()
             }
             do {
-                let items = try await writer.perform { [displayed = windows.layout] store in
+                let items = try await writer.performAfterPendingSaves { [displayed = windows.layout] store in
                     try store.unusedImages(displayed: displayed)
                 }
                 let alert = NSAlert()
@@ -242,7 +235,7 @@ final class StickerManager: NSObject {
                 alert.addButton(withTitle: "취소")
                 alert.addButton(withTitle: "휴지통으로 이동")
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
-                let result = try await writer.perform { [displayed = windows.layout] store in
+                let result = try await writer.performAfterPendingSaves { [displayed = windows.layout] store in
                     try store.cleanImages(Set(items), displayed: displayed)
                 }
                 let done = NSAlert()
@@ -272,20 +265,20 @@ final class StickerManager: NSObject {
 
     func restorePreviousLayout(confirm: (Layout) -> Bool) async throws {
         guard ready, !restoring, !cleaning, imports == 0, !windows.editingPlacement else { return }
-        let revision = saveRevision
+        let revision = saveState.revision
         restoring = true
         onMenuChange?()
         defer {
             restoring = false
             onMenuChange?()
         }
-        let layout = try await writer.perform { try $0.read($0.previous) }
+        let layout = try await writer.performAfterPendingSaves { try $0.read($0.previous) }
         // 조회 중이나 확인 창이 열린 사이에 변경된 항목을 덮어쓰지 않는다
         func unchanged() -> Bool {
-            revision == saveRevision && imports == 0 && !windows.editingPlacement
+            revision == saveState.revision && imports == 0 && !windows.editingPlacement
         }
         guard unchanged(), confirm(layout), unchanged() else { return }
-        try await commit(layout)
+        try await saveAndApply(layout)
         await loadWindows()
     }
 }
