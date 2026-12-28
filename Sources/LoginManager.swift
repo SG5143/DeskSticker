@@ -2,14 +2,10 @@ import Cocoa
 import ServiceManagement
 
 @MainActor
-final class LoginManager: NSObject, NSMenuDelegate {
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let item = menu.items.first(where: { $0.action == #selector(toggleLogin) }) else { return }
-        let state = SMAppService.mainApp.status
-        item.state = state == .enabled ? .on : .off
-        item.title = state == .requiresApproval ? "로그인 시 자동 실행 (승인 필요)" : "로그인 시 자동 실행"
-    }
-    @objc func toggleLogin() {
+final class LoginManager {
+    var status: SMAppService.Status { SMAppService.mainApp.status }
+
+    func toggleLogin() {
         let service = SMAppService.mainApp
         do {
             if service.status == .enabled {

@@ -46,7 +46,7 @@ extension WindowTests {
 }
 
 extension WindowTests {
-    @Test("백그라운드 복구 결과를 메뉴에 표시하고 다음 정상 실행 때 지운다")
+    @Test("백그라운드 복구 결과를 데이터 관리에 표시하고 다음 정상 실행 때 지운다")
     @MainActor static func recoveryNotice() async throws {
         let session = try await StickerSession()
         defer { session.close() }
@@ -62,9 +62,12 @@ extension WindowTests {
         #expect(restored.panel?.ignoresMouseEvents == false)
         #expect(session.manager.recoveryMessage != nil)
         #expect(session.store.recoveryMessage == nil)
-        #expect(menu.status.menu?.item(withTitle: "설정 복구 결과 보기") != nil)
+        menu.openSettings()
+        menu.settings?.select(.data)
+        let data = try #require(menu.settings?.page as? DataSettings)
+        #expect(!data.notice.isHidden && data.notice.stringValue == session.manager.recoveryMessage)
         try await session.manager.start()
         #expect(session.manager.recoveryMessage == nil)
-        #expect(menu.status.menu?.item(withTitle: "설정 복구 결과 보기") == nil)
+        #expect(data.notice.isHidden)
     }
 }

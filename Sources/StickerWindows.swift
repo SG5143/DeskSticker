@@ -79,7 +79,11 @@ final class StickerWindows: NSObject, NSWindowDelegate {
     }
 
     func toggleLevel() {
-        defaultDisplayType = nextBulkType
+        setAllTypes(nextBulkType)
+    }
+
+    func setAllTypes(_ type: DisplayType) {
+        defaultDisplayType = type
         for entry in entries { entry.setDisplayType(defaultDisplayType) }
     }
 

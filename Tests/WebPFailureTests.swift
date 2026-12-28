@@ -68,9 +68,9 @@ extension WindowTests {
         #expect(entry.panel == nil)
         #expect(entry.record.locked)
         #expect(entry.record.rect == session.rect)
-        let menu = session.menu().status.menu
-        let item = try #require(menu?.items.first { $0.title.hasPrefix("파일 읽기 실패") })
-        #expect(item.submenu?.items.first?.action == #selector(StickerManager.reconnect(_:)))
+        let items = try session.itemSettings()
+        let damaged = try #require(items.rows.first { $0.entry.unreadable })
+        #expect(items.actions(for: damaged.entry).items.first?.action == #selector(ItemSettings.reconnect(_:)))
         await session.manager.importFiles([try StickerFactory.webP()], replacing: entry)
         #expect(session.windows.entries.first?.view?.image != nil)
         #expect(session.windows.entries.first?.view?.locked == true)

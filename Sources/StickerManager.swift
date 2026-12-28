@@ -29,6 +29,14 @@ final class StickerManager: NSObject {
     private(set) var restoring = false
     private(set) var imports = 0
     private(set) var cleaning = false
+    var activity: String? {
+        if !ready { return "설정 적용 중…" }
+        if restoring { return "설정 복구 중…" }
+        if imports > 0 { return "이미지 추가 중…" }
+        if cleaning { return "보관 이미지 정리 중…" }
+        return nil
+    }
+
     private let loader = StickerImageLoader.shared
 
     private func pixelLimit(for record: Record?) -> Int {
@@ -137,7 +145,7 @@ final class StickerManager: NSObject {
         _ = try await writer.performAfterPendingSaves { try $0.save(layout) }
         lastSaveError = nil
         if let entry {
-            windows.removeMissing(entry)
+            if let view = entry.view { windows.remove(view) } else { windows.removeMissing(entry) }
         } else {
             windows.replace(with: layout)
             replacedLayout = true
@@ -153,6 +161,12 @@ final class StickerManager: NSObject {
     @objc func toggleLevel() {
         guard ready else { return }
         windows.toggleLevel()
+        changed()
+    }
+
+    func setAllTypes(_ type: DisplayType) {
+        guard activity == nil else { return }
+        windows.setAllTypes(type)
         changed()
     }
 
@@ -188,8 +202,8 @@ final class StickerManager: NSObject {
         }
     }
 
-    @objc func confirmRemoval(_ sender: NSMenuItem) {
-        guard let entry = sender.representedObject as? StickerEntry, entry.panel == nil else { return }
+    func confirmRemoval(_ entry: StickerEntry) {
+        guard activity == nil, windows.entries.contains(where: { $0 === entry }) else { return }
         let alert = NSAlert()
         alert.messageText = "‘\(entry.name)’ 항목을 목록에서 삭제할까요?"
         alert.informativeText = "아래 경로의 등록 정보만 제거합니다. 이미지 파일은 삭제하지 않습니다.\n\n\(entry.record.path)"
@@ -197,20 +211,25 @@ final class StickerManager: NSObject {
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
-            do { try await removeMissing(entry) } catch { handleSaveResult(.failure(error)) }
+            do { try await removeFromList(entry) } catch { handleSaveResult(.failure(error)) }
         }
     }
 
     func removeMissing(_ entry: StickerEntry) async throws {
-        guard ready, !cleaning, !restoring, imports == 0, entry.panel == nil,
+        guard entry.panel == nil else { return }
+        try await removeFromList(entry)
+    }
+
+    func removeFromList(_ entry: StickerEntry) async throws {
+        guard activity == nil,
             let index = windows.entries.firstIndex(where: { $0 === entry }) else { return }
         var layout = windows.layout
         layout.records.remove(at: index)
         try await saveAndApply(layout, removing: entry)
     }
 
-    @objc func reconnect(_ sender: NSMenuItem) {
-        guard ready, !restoring, !cleaning, let entry = sender.representedObject as? StickerEntry,
+    func reconnect(_ entry: StickerEntry) {
+        guard activity == nil, windows.entries.contains(where: { $0 === entry }),
             entry.panel == nil, let url = ImagePicker.choose(multiple: false).first
         else { return }
         Task { @MainActor in await importFiles([url], replacing: entry) }

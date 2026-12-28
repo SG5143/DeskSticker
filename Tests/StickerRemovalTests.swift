@@ -50,8 +50,9 @@ extension WindowTests {
             let missing = try session.addMissing()
             _ = try session.add()
             let present = try #require(session.windows.entries.last)
-            let menu = session.menu()
-            let choices = try #require(menu.status.menu?.items.first { $0.title.hasPrefix("파일 없음") }?.submenu)
+            let items = try session.itemSettings()
+            let row = try #require(items.rows.first { $0.entry.panel == nil })
+            let choices = items.actions(for: row.entry)
             #expect(choices.items.count == 2)
             let target = try #require(choices.items.last?.representedObject as? StickerEntry)
             #expect(target === missing)
@@ -65,7 +66,7 @@ extension WindowTests {
             #expect(saved.records.first?.path == present.record.path)
             #expect(try session.store.read(session.store.previous).records.count == 2)
             #expect(FileManager.default.fileExists(atPath: present.record.path))
-            #expect(menu.status.menu?.items.contains { $0.title.hasPrefix("파일 없음") } == false)
+            #expect(items.rows.allSatisfy { $0.entry.panel != nil })
         }
     }
 }

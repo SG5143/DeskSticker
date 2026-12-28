@@ -36,6 +36,7 @@ final class StickerSession {
 
     func close() {
         manager.flushSaves()
+        statusMenu?.settings?.close()
         if let statusMenu { NSStatusBar.system.removeStatusItem(statusMenu.status) }
         statusMenu = nil
         windows.replace(with: Layout(records: [], floating: false))
@@ -43,9 +44,16 @@ final class StickerSession {
 
     func menu() -> StatusMenu {
         if let statusMenu { return statusMenu }
-        let menu = StatusMenu(manager: manager)
+        let menu = StatusMenu(manager: manager, rememberFrame: false)
         statusMenu = menu
         return menu
+    }
+
+    func itemSettings() throws -> ItemSettings {
+        let status = menu()
+        status.openSettings()
+        status.settings?.select(.items)
+        return try #require(status.settings?.page as? ItemSettings)
     }
 
     func add(_ file: URL? = nil, displayType: DisplayType = .desktop) throws -> Sticker {
