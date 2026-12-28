@@ -4,7 +4,6 @@ final class Sticker: NSImageView {
     weak var owner: StickerManager?
     weak var entry: StickerEntry?
     var locked: Bool { entry?.record.locked == true }
-    var routesLockedClick: Bool { entry?.routesLockedClick == true }
     private var canEdit: Bool { owner?.ready == true && entry?.canEdit == true }
     let box = BoundingBoxView()
     private var animationURL: URL?
@@ -58,7 +57,7 @@ final class Sticker: NSImageView {
     override func menu(for event: NSEvent) -> NSMenu? { optionsMenu() }
 
     func optionsMenu() -> NSMenu? {
-        guard let owner, owner.ready, let entry, !entry.passesThrough else { return nil }
+        guard let owner, owner.ready, let entry else { return nil }
         let options = NSMenu()
         options.autoenablesItems = false
         options.addImageActions(for: owner)
@@ -76,10 +75,6 @@ final class Sticker: NSImageView {
         let overlay = entry.record.displayType == .overlay
         let target: DisplayType = overlay ? .desktop : .overlay
         menu.action("\(target.menuTitle)로 전환", self, #selector(switchDisplayType))
-        if overlay {
-            menu.action("오버레이 편집", self, #selector(toggleOverlayEditing), checked: entry.editingOverlay)
-            menu.items.last?.toolTip = "끄면 좌우 클릭이 뒤쪽 창으로 전달됩니다. 이동하려면 고정도 해제하세요."
-        }
         menu.action("위치와 크기 고정", self, #selector(lock), checked: locked)
     }
 
@@ -87,12 +82,6 @@ final class Sticker: NSImageView {
         guard let owner, owner.ready, let entry else { return }
         entry.setDisplayType(entry.record.displayType == .desktop ? .overlay : .desktop)
         owner.changed()
-    }
-
-    @objc func toggleOverlayEditing() {
-        guard let owner, owner.ready, let entry, entry.record.displayType == .overlay else { return }
-        entry.toggleOverlayEditing()
-        owner.refreshInputAndMenu()
     }
 
     override func rightMouseDown(with event: NSEvent) {

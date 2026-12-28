@@ -59,7 +59,7 @@ extension WindowTests {
         let restored = try #require(session.windows.entries.first)
         #expect(restored.record.path == saved.path)
         #expect(restored.panel?.level == .floating)
-        #expect(restored.panel?.ignoresMouseEvents == true)
+        #expect(restored.panel?.ignoresMouseEvents == false)
         #expect(session.manager.recoveryMessage != nil)
         #expect(session.store.recoveryMessage == nil)
         #expect(menu.status.menu?.item(withTitle: "설정 복구 결과 보기") != nil)

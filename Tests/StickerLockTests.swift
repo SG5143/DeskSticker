@@ -33,11 +33,11 @@ extension WindowTests {
             #expect(manager.windows.entries.isEmpty)
         }
 
-        @Test("고정하면 클릭이 통과하고 해제하면 다시 받는다")
-        func clickThrough() async throws {
+        @Test("고정하면 클릭이 통과하고 해제하면 다시 받는다", arguments: [DisplayType.desktop, .overlay])
+        func clickThrough(_ type: DisplayType) async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let view = try session.add()
+            let view = try session.add(displayType: type)
             let panel = try #require(view.window)
             view.lock()
             #expect(panel.ignoresMouseEvents)
@@ -47,11 +47,11 @@ extension WindowTests {
             #expect(!session.manager.needsRightClickAccess)
         }
 
-        @Test("고정된 스티커의 우클릭 메뉴를 한 번만 연다")
-        func rightClick() async throws {
+        @Test("고정된 항목의 우클릭 메뉴를 한 번만 연다", arguments: [DisplayType.desktop, .overlay])
+        func rightClick(_ type: DisplayType) async throws {
             let session = try await StickerSession()
             defer { session.close() }
-            let view = try session.add()
+            let view = try session.add(displayType: type)
             var click = LockedClick()
             var opened: [Sticker] = []
             let show: (Sticker) -> Void = { opened.append($0) }

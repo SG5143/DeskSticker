@@ -15,11 +15,7 @@ extension DisplayType {
 @MainActor
 final class StickerEntry {
     private(set) var record: Record
-    // 편집은 현재 창에서만 허용하고 복원한 오버레이는 입력을 통과시킨다
-    private(set) var editingOverlay = false
-    var passesThrough: Bool { record.displayType == .overlay && !editingOverlay }
-    var canEdit: Bool { !record.locked && !passesThrough }
-    var routesLockedClick: Bool { record.locked && !passesThrough }
+    var canEdit: Bool { !record.locked }
     var unreadable = false
     let panel: NSPanel?
     init(_ record: Record, panel: NSPanel? = nil) {
@@ -42,15 +38,7 @@ final class StickerEntry {
         guard record.displayType != type else { return }
         view?.finishEditing()
         record.displayType = type
-        editingOverlay = false
         panel?.level = type.windowLevel
-        updateInput()
-    }
-
-    func toggleOverlayEditing() {
-        guard record.displayType == .overlay else { return }
-        editingOverlay.toggle()
-        updateInput()
     }
 
     func toggleLock() {

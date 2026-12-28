@@ -78,7 +78,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.action("로그인 시 자동 실행", login, #selector(LoginManager.toggleLogin))
 
         if manager.needsRightClickAccess {
-            menu.action("고정 스티커 우클릭 허용하기", self, #selector(openAccessibility))
+            menu.action("고정 항목 우클릭 허용하기", self, #selector(openAccessibility))
         }
 
         if manager.recoveryMessage != nil {
@@ -138,8 +138,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func openAccessibility() {
         let alert = NSAlert()
-        alert.messageText = "고정된 스티커에서 우클릭 메뉴를 사용하려면 손쉬운 사용 권한이 필요합니다."
-        alert.informativeText = "시스템 설정에서 DeskSticker를 허용해 주세요. 권한이 없을 경우 스티커 고정 시 우클릭 이벤트를 사용할수 없어요."
+        alert.messageText = "고정된 스티커와 오버레이에서 우클릭 메뉴를 사용하려면 손쉬운 사용 권한이 필요합니다."
+        alert.informativeText = "시스템 설정에서 DeskSticker를 허용해 주세요. 권한 없이도 메뉴 막대의 항목 관리에서 고정을 해제할 수 있습니다."
         alert.addButton(withTitle: "시스템 설정 열기")
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
