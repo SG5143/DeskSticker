@@ -33,10 +33,20 @@ swift test
 | 스티커 고정과 우클릭 | `swift test --filter StickerLockTests` |
 | 애니메이션 일시 정지와 재생 | `swift test --filter PlaybackTests` |
 | CPU, RAM, FPS 계산과 하드웨어 표시 문구 (화면 없이 실행) | `swift test --filter 'DebugMetricsTests|DebugHardwareTests'` |
+| 설정 창과 보관 용량 조회 | `swift test --filter 'SettingsWindowTests|archiveSummary'` |
 | 디버그 오버레이와 재생 상태 (화면 필요) | `swift test --filter DebugModeTests` |
 | 이미 저장한 WebP 프레임 재사용 | `swift test --filter WebPCacheTests/cacheHit` |
 
 다른 테스트 이름은 `swift test list`로 확인할 수 있어요.
+
+## 설정 창 실기 확인
+
+임시 저장소 기반 자동 테스트는 실제 로그인 항목과 손쉬운 사용 권한을 변경하지 않습니다. 아래 항목은 설정을 변경해도 되는 별도 테스트 계정에서 확인하세요.
+
+- **설정 → 일반**에서 로그인 시 자동 실행을 켜고, 승인이 필요하면 시스템 설정에서 승인한 뒤 앱으로 돌아와 표시 상태를 확인합니다
+- 손쉬운 사용 권한을 허용하지 않은 상태에서 **항목 관리**의 자물쇠로 고정을 해제할 수 있는지 확인합니다
+- 권한 변경 후 일반 화면으로 돌아와 상태가 갱신되는지 확인하고 고정한 항목의 우클릭 메뉴가 한 번만 열리는지 확인합니다
+- 확인을 마치면 변경한 시스템 설정을 원래 상태로 돌립니다
 
 ## 새 테스트를 만들 때
 

@@ -39,13 +39,14 @@ DeskSticker는 macOS에서 로컬로 동작하는 가벼운 스티커 및 오버
 - UI와 NSWindow, NSPanel 조작은 메인 액터에서 수행하고, 이미지 디코딩이나 파일 처리처럼 무거운 작업은 적절히 분리한다
 - Swift 6 동시성 관련 경고나 오류를 피하기 위해 무분별하게 `@unchecked Sendable`, `nonisolated(unsafe)`, `MainActor.assumeIsolated` 등을 추가하지 않는다. 불가피하면 동시 접근과 객체 수명이 안전함을 코드와 테스트로 확인한다.
 
-## 3. 현재 구조 (2026-12-24 소스 점검 기준)
+## 3. 현재 구조
 
 | 경로 | 역할 |
 | --- | --- |
 | Package.swift, main.swift, Info.plist | 빌드 설정, 앱 실행 시작점, 메뉴 막대 앱 구성 |
 | Sources/AppDelegate.swift, StickerManager.swift | 앱 실행 및 종료 관리, 스티커 등록, 저장, 복구 |
 | Sources/StatusMenu.swift, LoginManager.swift | 메뉴 막대 UI, 로그인 시 실행 |
+| Sources/SettingsWindow.swift, SettingsPages.swift, ItemSettings.swift | 설정 창, 일반 설정, 항목 관리, 데이터 관리, 앱 정보 |
 | Sources/StickerWindows.swift, StickerView.swift | NSPanel 생성, 창 표시 순서, 이동, 크기 조절, 고정, 애니메이션 |
 | Sources/MouseEventRouter.swift | 고정 항목의 우클릭 처리 및 손쉬운 사용 권한 |
 | Sources/StickerDisplay.swift, StickerPlacement.swift | 화면 좌표와 위치 복구 |
@@ -55,7 +56,7 @@ DeskSticker는 macOS에서 로컬로 동작하는 가벼운 스티커 및 오버
 | StickerStore.swift, Sources/StickerMigration.swift, ArchiveCleanup.swift | JSON 저장 구조, 기존 데이터 이전, 백업 및 이미지 정리 |
 | Tests/, Tests/Helpers/, Tests/Fixtures/ | Swift Testing 기반 기존 기능 테스트, 실제 사용자 데이터와 분리된 테스트 데이터 |
 
-현재는 `Layout.floating`과 `StickerWindows.floating`이 전체 패널에 공통 적용된다. 디버그 모드는 항목별 FPS와 재생 상태를 표시하지만 앱의 CPU, RAM 사용량 측정은 별도로 추가해야 한다. 설정 기능은 현재 주로 StatusMenu에 배치되어 있다.
+각 항목의 표시 유형은 `Record.displayType`으로 관리한다. `PlaybackDebug`는 `ProcessMetrics`와 프레임 측정 결과를 모아 `DebugOverlay`에 표시한다.
 
 ## 4. 구현 원칙
 
@@ -69,7 +70,7 @@ DeskSticker는 macOS에서 로컬로 동작하는 가벼운 스티커 및 오버
 
 ### 설정 및 저장
 
-- 메뉴 막대는 빠른 실행, 스티커 추가, 설정 열기, 종료를 중심으로 유지하고 일반 설정, 항목 관리, 데이터 복구 및 정리, 디버그 정보는 별도 설정 창으로 분리한다
+- 메뉴 막대에는 스티커와 오버레이 추가, 설정 열기, 디버그 모드 전환, 종료를 둔다. 일반 설정, 항목 관리, 데이터 관리, 앱 정보는 설정 창에서 제공하고 실시간 진단 정보는 주 디스플레이의 디버그 오버레이에만 표시한다.
 - 설정 창은 중복 생성하지 않고 기존 창을 재사용하며, 메뉴와 설정 화면은 같은 관리 객체의 상태를 사용해 정보를 따로 관리하지 않는다
 - 기존 데이터는 `~/Library/Application Support/DeskSticker/`에 있으며 실제 사용자 파일을 테스트 목적으로 수정하거나 삭제하지 않는다
 - `settings.json`, `backup.json`, `previous.json`, Images 및 기존 UserDefaults 데이터 이전 방식을 고려한다
