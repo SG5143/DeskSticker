@@ -55,6 +55,16 @@
 sh build.sh
 ```
 
+## 설정 레이아웃 미리보기
+
+1. macOS 14 이상에서 Swift 6를 지원하는 Xcode로 `Package.swift`를 열고 상단에서 **DeskStickerUI → My Mac**을 선택합니다
+2. [SettingsLayout.swift](Sources/SettingsLayout.swift)를 열고 **Editor → Canvas**를 켭니다
+3. 전체 설정, 일반, 항목 관리, 데이터 관리, 앱 정보 중 하나를 선택합니다
+4. 파일 상단의 수치를 바꾸며 결과를 확인합니다. 예를 들어 `sidebarWidth`는 사이드바 너비, `sectionSpacing`은 본문 간격, `itemRowHeight`는 항목 한 줄의 높이입니다
+
+**DeskStickerUI**는 미리보기용 라이브러리 스킴입니다. 앱을 실행할 때는 **DeskSticker** 스킴을 선택합니다.
+
+미리보기는 예시 데이터를 사용하며 실제 설정을 변경하지 않습니다. 실행 중인 앱에는 다시 빌드한 뒤 반영됩니다.
 
 ## 개발 기록
 

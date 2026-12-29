@@ -43,10 +43,11 @@ DeskSticker는 macOS에서 로컬로 동작하는 가벼운 스티커 및 오버
 
 | 경로 | 역할 |
 | --- | --- |
-| Package.swift, main.swift, Info.plist | 빌드 설정, 앱 실행 시작점, 메뉴 막대 앱 구성 |
+| Package.swift, main.swift, Info.plist | 앱 실행 스킴 DeskSticker, 미리보기 스킴 DeskStickerUI, 앱 실행 시작점과 메뉴 막대 앱 구성 |
 | Sources/AppDelegate.swift, StickerManager.swift | 앱 실행 및 종료 관리, 스티커 등록, 저장, 복구 |
 | Sources/StatusMenu.swift, LoginManager.swift | 메뉴 막대 UI, 로그인 시 실행 |
 | Sources/SettingsWindow.swift, SettingsPages.swift, ItemSettings.swift | 설정 창, 일반 설정, 항목 관리, 데이터 관리, 앱 정보 |
+| Sources/SettingsLayout.swift, SettingsPreview.swift | 설정 화면 크기와 간격, Xcode 미리보기와 예시 데이터 |
 | Sources/StickerWindows.swift, StickerView.swift | NSPanel 생성, 창 표시 순서, 이동, 크기 조절, 고정, 애니메이션 |
 | Sources/MouseEventRouter.swift | 고정 항목의 우클릭 처리 및 손쉬운 사용 권한 |
 | Sources/StickerDisplay.swift, StickerPlacement.swift | 화면 좌표와 위치 복구 |
