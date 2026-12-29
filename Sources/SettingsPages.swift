@@ -22,6 +22,14 @@ final class GeneralSettings: SettingsPage {
     }
 
     override func refresh() {
+        #if DEBUG
+        if isPreview {
+            toggle.state = .on
+            approval.isHidden = true
+            access.stringValue = "허용됨"
+            return
+        }
+        #endif
         let state = login.status
         toggle.state = state == .enabled ? .on : .off
         approval.isHidden = state != .requiresApproval
@@ -80,6 +88,12 @@ final class DataSettings: SettingsPage {
         notice.stringValue = manager.recoveryMessage ?? ""
         notice.toolTip = manager.recoveryMessage
         notice.isHidden = manager.recoveryMessage == nil
+        #if DEBUG
+        if isPreview {
+            usage.stringValue = "6개  /  24.8 MB"
+            return
+        }
+        #endif
         restore.isEnabled = false
         cleanup.isEnabled = manager.activity == nil
         usage.stringValue = manager.activity ?? "확인 중…"
@@ -105,6 +119,9 @@ final class DataSettings: SettingsPage {
 
 final class AboutSettings: SettingsPage {
     private var version: String {
+        #if DEBUG
+        if isPreview { return "버전 1.0  빌드 1" }
+        #endif
         let bundle = Bundle.main
         let release = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -115,7 +132,7 @@ final class AboutSettings: SettingsPage {
     override func viewDidLoad() {
         super.viewDidLoad()
         let icon = NSImageView(image: NSApp.applicationIconImage)
-        icon.heightAnchor.constraint(equalToConstant: 96).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: SettingsLayout.appIconHeight).isActive = true
         icon.imageScaling = .scaleProportionallyUpOrDown
         add(icon)
         heading("DeskSticker")

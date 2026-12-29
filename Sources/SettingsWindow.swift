@@ -26,6 +26,54 @@ private final class SettingsWindow: NSWindow {
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    typealias Section = SettingsContent.Section
+    private let content: SettingsContent
+    var page: SettingsPage? { content.page }
+
+    init(manager: StickerManager, rememberFrame: Bool) {
+        content = SettingsContent { $0.makePage(manager) }
+        let window = SettingsWindow(contentRect: CGRect(origin: .zero, size: SettingsLayout.windowSize),
+                                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                    backing: .buffered, defer: false)
+        super.init(window: window)
+        window.title = "DeskSticker 설정"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.contentViewController = content
+        window.contentMinSize = SettingsLayout.minimumSize
+        window.center()
+        if rememberFrame { window.setFrameAutosaveName("DeskStickerSettings") }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func present() {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if page == nil { select(content.section) }
+        else { refreshIfVisible() }
+        if #available(macOS 14, *) { NSApp.activate() }
+        else { NSApp.activate(ignoringOtherApps: true) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func select(_ section: Section) { content.select(section) }
+
+    func refreshIfVisible() {
+        guard window?.isVisible == true, window?.isMiniaturized == false else { return }
+        page?.refresh()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        (page as? GeneralSettings)?.refresh()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) { refreshIfVisible() }
+    func windowWillClose(_ notification: Notification) { content.discardPage() }
+}
+
+// 실제 창과 Canvas가 같은 사이드바와 본문을 사용한다
+final class SettingsContent: NSSplitViewController {
     enum Section: String, CaseIterable {
         case general = "일반", items = "항목 관리", data = "데이터 관리", about = "앱 정보"
         var icon: String {
@@ -36,30 +84,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case .about: "info.circle"
             }
         }
+
+        @MainActor
+        func makePage(_ manager: StickerManager) -> SettingsPage {
+            switch self {
+            case .general: GeneralSettings(manager)
+            case .items: ItemSettings(manager)
+            case .data: DataSettings(manager)
+            case .about: AboutSettings(manager)
+            }
+        }
     }
 
-    private let manager: StickerManager
     private let detail = NSViewController()
     private var buttons: [NSButton] = []
     private(set) var section = Section.general
     private(set) var page: SettingsPage?
 
-    init(manager: StickerManager, rememberFrame: Bool) {
-        self.manager = manager
-        let window = SettingsWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 520),
-                                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                    backing: .buffered, defer: false)
-        super.init(window: window)
-        window.title = "DeskSticker 설정"
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        let split = NSSplitViewController()
-        split.splitView.isVertical = true
+    private let makePage: (Section) -> SettingsPage
+
+    init(makePage: @escaping (Section) -> SettingsPage) {
+        self.makePage = makePage
+        super.init(nibName: nil, bundle: nil)
+        splitView.isVertical = true
         let side = NSViewController()
         side.view = NSView()
         let stack = NSStackView()
         stack.orientation = .vertical
-        stack.spacing = 5
+        stack.spacing = SettingsLayout.sidebarSpacing
         stack.translatesAutoresizingMaskIntoConstraints = false
         side.view.addSubview(stack)
         for (index, item) in Section.allCases.enumerated() {
@@ -73,42 +125,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             button.isBordered = false
             button.setButtonType(.momentaryPushIn)
             button.wantsLayer = true
-            button.layer?.cornerRadius = 7
+            button.layer?.cornerRadius = SettingsLayout.sidebarCornerRadius
             stack.addArrangedSubview(button)
             button.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            button.heightAnchor.constraint(equalToConstant: SettingsLayout.sidebarButtonHeight).isActive = true
             buttons.append(button)
         }
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: side.view.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: side.view.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: side.view.trailingAnchor, constant: -12)
+            stack.topAnchor.constraint(equalTo: side.view.topAnchor, constant: SettingsLayout.sidebarTop),
+            stack.leadingAnchor.constraint(equalTo: side.view.leadingAnchor, constant: SettingsLayout.sidebarPadding),
+            stack.trailingAnchor.constraint(equalTo: side.view.trailingAnchor, constant: -SettingsLayout.sidebarPadding)
         ])
         let sidebar = NSSplitViewItem(viewController: side)
         sidebar.canCollapse = false
-        sidebar.minimumThickness = 170
-        sidebar.maximumThickness = 170
-        split.addSplitViewItem(sidebar)
+        sidebar.minimumThickness = SettingsLayout.sidebarWidth
+        sidebar.maximumThickness = SettingsLayout.sidebarWidth
+        addSplitViewItem(sidebar)
         detail.view = NSView()
-        split.addSplitViewItem(NSSplitViewItem(viewController: detail))
-        split.view.frame = CGRect(x: 0, y: 0, width: 760, height: 520)
-        window.contentViewController = split
-        window.contentMinSize = CGSize(width: 680, height: 440)
-        window.center()
-        if rememberFrame { window.setFrameAutosaveName("DeskStickerSettings") }
+        addSplitViewItem(NSSplitViewItem(viewController: detail))
+        view.frame = CGRect(origin: .zero, size: SettingsLayout.windowSize)
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    func present() {
-        guard let window else { return }
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        if page == nil { select(section) }
-        else { refreshIfVisible() }
-        if #available(macOS 14, *) { NSApp.activate() }
-        else { NSApp.activate(ignoringOtherApps: true) }
-        window.makeKeyAndOrderFront(nil)
-    }
 
     @objc private func selectSection(_ sender: NSButton) {
         select(Section.allCases[sender.tag])
@@ -124,13 +162,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             button.contentTintColor = selected ? .white : .labelColor
         }
         discardPage()
-        let controller: SettingsPage
-        switch next {
-        case .general: controller = GeneralSettings(manager)
-        case .items: controller = ItemSettings(manager)
-        case .data: controller = DataSettings(manager)
-        case .about: controller = AboutSettings(manager)
-        }
+        let controller = makePage(next)
         page = controller
         detail.addChild(controller)
         let view = controller.view
@@ -145,28 +177,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         controller.refresh()
     }
 
-    private func discardPage() {
+    func discardPage() {
         page?.stop()
         page?.view.removeFromSuperview()
         page?.removeFromParent()
         page = nil
     }
-
-    func refreshIfVisible() {
-        guard window?.isVisible == true, window?.isMiniaturized == false else { return }
-        page?.refresh()
-    }
-
-    func windowDidBecomeKey(_ notification: Notification) {
-        (page as? GeneralSettings)?.refresh()
-    }
-
-    func windowDidDeminiaturize(_ notification: Notification) { refreshIfVisible() }
-    func windowWillClose(_ notification: Notification) { discardPage() }
 }
 
 @MainActor
 class SettingsPage: NSViewController {
+    #if DEBUG
+    var isPreview = false
+    #endif
     let manager: StickerManager
     let stack = NSStackView()
     init(_ manager: StickerManager) {
@@ -179,14 +202,14 @@ class SettingsPage: NSViewController {
         view = NSView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 16
+        stack.spacing = SettingsLayout.sectionSpacing
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
-            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 22),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -20)
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SettingsLayout.contentPadding),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SettingsLayout.contentPadding),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: SettingsLayout.contentPadding),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -SettingsLayout.bottomPadding)
         ])
     }
 
@@ -197,7 +220,7 @@ class SettingsPage: NSViewController {
 
     func heading(_ text: String) {
         let title = NSTextField(labelWithString: text)
-        title.font = .systemFont(ofSize: 21, weight: .bold)
+        title.font = .systemFont(ofSize: SettingsLayout.headingSize, weight: .bold)
         add(title)
     }
 
@@ -208,17 +231,17 @@ class SettingsPage: NSViewController {
         let spacer = NSView()
         let group = NSStackView(views: [label, spacer] + controls)
         group.distribution = .fill
-        group.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        group.edgeInsets = SettingsLayout.rowInsets
         let box = NSBox()
         box.boxType = .custom
-        box.cornerRadius = 9
+        box.cornerRadius = SettingsLayout.cornerRadius
         box.borderColor = .separatorColor
         box.fillColor = .controlBackgroundColor
         box.contentViewMargins = .zero
         group.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(group)
         NSLayoutConstraint.activate([
-            box.heightAnchor.constraint(equalToConstant: 50),
+            box.heightAnchor.constraint(equalToConstant: SettingsLayout.rowHeight),
             group.leadingAnchor.constraint(equalTo: box.leadingAnchor),
             group.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             group.centerYAnchor.constraint(equalTo: box.centerYAnchor)

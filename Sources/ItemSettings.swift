@@ -36,7 +36,7 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.headerView = nil
-        table.rowHeight = 56
+        table.rowHeight = SettingsLayout.itemRowHeight
         table.selectionHighlightStyle = .none
         table.usesAlternatingRowBackgroundColors = true
         table.delegate = self
@@ -49,7 +49,7 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
         NSLayoutConstraint.activate([
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20)
+            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -SettingsLayout.bottomPadding)
         ])
 
         addButton.addItem(withTitle: "＋ 추가")
@@ -90,6 +90,9 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
         addButton.isEnabled = manager.ready && !manager.cleaning
         bulk.item(at: 0)?.title = "전체 \(entries.count)개 전환"
         bulk.isEnabled = manager.activity == nil && !entries.isEmpty
+        #if DEBUG
+        if isPreview { activity.stringValue = "" }
+        #endif
         table.reloadData()
     }
 
@@ -161,11 +164,11 @@ final class ItemCell: NSTableCellView {
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         issue.textColor = .systemOrange
-        issue.font = .systemFont(ofSize: 11)
+        issue.font = .systemFont(ofSize: SettingsLayout.subtitleSize)
         let titles = NSStackView(views: [name, issue])
         titles.orientation = .vertical
         titles.alignment = .leading
-        titles.spacing = 2
+        titles.spacing = SettingsLayout.subtitleSpacing
         titles.setContentHuggingPriority(.defaultLow, for: .horizontal)
         titles.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         name.widthAnchor.constraint(lessThanOrEqualTo: titles.widthAnchor).isActive = true
@@ -183,14 +186,14 @@ final class ItemCell: NSTableCellView {
         line.translatesAutoresizingMaskIntoConstraints = false
         addSubview(line)
         NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsLayout.itemPadding),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsLayout.itemPadding),
             line.centerYAnchor.constraint(equalTo: centerYAnchor),
-            preview.widthAnchor.constraint(equalToConstant: 40),
-            preview.heightAnchor.constraint(equalToConstant: 40),
-            type.widthAnchor.constraint(equalToConstant: 106),
-            lock.widthAnchor.constraint(equalToConstant: 32),
-            more.widthAnchor.constraint(equalToConstant: 48)
+            preview.widthAnchor.constraint(equalToConstant: SettingsLayout.thumbnailSize),
+            preview.heightAnchor.constraint(equalToConstant: SettingsLayout.thumbnailSize),
+            type.widthAnchor.constraint(equalToConstant: SettingsLayout.typeWidth),
+            lock.widthAnchor.constraint(equalToConstant: SettingsLayout.lockWidth),
+            more.widthAnchor.constraint(equalToConstant: SettingsLayout.moreWidth)
         ])
     }
 
@@ -215,6 +218,12 @@ final class ItemCell: NSTableCellView {
         menu.insertItem(withTitle: "•••", action: nil, keyEquivalent: "", at: 0)
         more.menu = menu
         more.isEnabled = !busy
+        #if DEBUG
+        if controller.isPreview, let image = SettingsPreview.thumbnail(item) {
+            preview.image = image
+            issue.isHidden = true
+        }
+        #endif
     }
 
     @objc private func changeType() {

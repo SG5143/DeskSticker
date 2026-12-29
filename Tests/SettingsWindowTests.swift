@@ -120,7 +120,7 @@ extension WindowTests.SettingsWindowTests {
         session.windows.replace(with: Layout(records: records, floating: false))
         let items = try session.itemSettings()
         let window = try #require(items.view.window)
-        window.setContentSize(CGSize(width: 680, height: 440))
+        window.setContentSize(SettingsLayout.minimumSize)
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(items.table.numberOfRows == 200)
         items.table.scrollRowToVisible(199)
@@ -135,3 +135,43 @@ extension WindowTests.SettingsWindowTests {
         #expect(items.rows.first?.entry === session.windows.entries.last)
     }
 }
+
+#if DEBUG
+extension WindowTests.SettingsWindowTests {
+    @Test("설정 미리보기는 실제 창과 저장 파일 없이 예시 목록을 표시한다")
+    func previews() throws {
+        _ = NSApplication.shared
+        let content = SettingsPreview.full()
+        content.view.layoutSubtreeIfNeeded()
+        #expect(content.view.window == nil)
+        let items = try #require(content.page as? ItemSettings)
+        #expect(items.rows.count == 4)
+        #expect(items.rows.contains { $0.name == "복심이.png (2)" })
+        #expect(items.rows.allSatisfy { $0.entry.panel == nil })
+        items.filter.selectedSegment = 2
+        items.refresh()
+        #expect(items.rows.count == 1)
+        for section in SettingsContent.Section.allCases {
+            content.select(section)
+            content.view.layoutSubtreeIfNeeded()
+            let standalone = SettingsPreview.page(section)
+            standalone.view.layoutSubtreeIfNeeded()
+            #expect(standalone.view.frame.size == SettingsLayout.pageSize)
+            for page in [try #require(content.page), standalone] {
+                #expect(page.isPreview)
+                #expect(!page.manager.ready)
+                let root = page.manager.store.root
+                #expect(root.lastPathComponent.hasPrefix("DeskStickerPreview-"))
+                #expect(!FileManager.default.fileExists(atPath: root.path))
+                #expect((page as? DataSettings)?.summary == nil)
+                if section != .items { checkActions(page.view) }
+            }
+        }
+    }
+
+    private func checkActions(_ view: NSView) {
+        if let control = view as? NSControl { #expect(control.action == nil) }
+        for child in view.subviews { checkActions(child) }
+    }
+}
+#endif
