@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("모니터 변경")
 struct StickerPlacementTests {

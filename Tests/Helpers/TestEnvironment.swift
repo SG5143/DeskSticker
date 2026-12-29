@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 final class TestEnvironment {
     let root: URL

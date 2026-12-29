@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 extension WindowTests {
     @Suite("디버그 모드")

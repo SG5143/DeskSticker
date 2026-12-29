@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 enum StickerFactory {
     static func webP() throws -> URL {

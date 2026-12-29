@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("설정 저장 순서")
 @MainActor struct LayoutWriterTests {

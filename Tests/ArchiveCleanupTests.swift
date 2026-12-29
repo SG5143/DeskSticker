@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("보관 이미지 정리")
 struct ArchiveCleanupTests {

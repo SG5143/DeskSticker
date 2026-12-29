@@ -1,6 +1,6 @@
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 struct DebugMetricsTests {
     private let capacity: UInt64 = 24 * 1_073_741_824

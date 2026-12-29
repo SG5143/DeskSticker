@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("WebP 디코딩")
 @MainActor struct WebPDecodingTests {

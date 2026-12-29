@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("WebP 캐시와 병렬 처리")
 @MainActor struct WebPCacheTests {

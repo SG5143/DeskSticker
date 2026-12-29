@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 extension WindowTests {
     @Suite("스티커 삭제와 재연결")

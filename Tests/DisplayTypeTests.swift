@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("항목별 표시 유형")
 struct DisplayTypeTests {

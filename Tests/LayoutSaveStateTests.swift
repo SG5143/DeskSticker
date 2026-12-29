@@ -1,6 +1,6 @@
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("설정 저장 상태")
 struct LayoutSaveStateTests {

@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 // 창이 서로 가리지 않도록 화면을 사용하는 테스트만 순서대로 실행
 @Suite("스티커 창", .serialized)

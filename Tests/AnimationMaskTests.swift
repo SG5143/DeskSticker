@@ -1,6 +1,6 @@
 import Cocoa
 import Testing
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("움직이는 스티커의 투명 여백")
 struct AnimationMaskTests {

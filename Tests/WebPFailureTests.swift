@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("WebP 읽기 실패")
 @MainActor struct WebPFailureTests {

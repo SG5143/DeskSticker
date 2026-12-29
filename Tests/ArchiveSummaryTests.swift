@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Test("보관 이미지 용량 조회에 실패해도 직전 설정의 존재 여부를 확인한다")
 func archiveSummaryFailure() throws {

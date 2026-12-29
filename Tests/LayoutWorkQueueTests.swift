@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("저장 대기열 정책")
 struct LayoutWorkQueueTests {

@@ -1,7 +1,7 @@
 import Cocoa
 import Testing
 
-@testable import DeskSticker
+@testable import DeskStickerUI
 
 @Suite("창 가림 범위")
 struct WindowCoverageTests {

@@ -13,5 +13,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { manager.saveBeforeTermination() }
+    func applicationWillTerminate(_ notification: Notification) {
+        manager.saveBeforeTermination()
+    }
+}
+
+@MainActor
+package func runDeskSticker() {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) { app.run() }
 }
