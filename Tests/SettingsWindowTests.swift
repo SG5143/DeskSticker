@@ -173,5 +173,37 @@ extension WindowTests.SettingsWindowTests {
         if let control = view as? NSControl { #expect(control.action == nil) }
         for child in view.subviews { checkActions(child) }
     }
+
+    @Test("기본 및 최소 창 크기에서 사이드바 선택과 설정 컨트롤 배치를 유지한다")
+    func settingsLayout() throws {
+        _ = NSApplication.shared
+        let content = SettingsPreview.full()
+        let window = NSWindow(contentViewController: content)
+        defer { window.contentViewController = nil }
+        for size in [SettingsLayout.windowSize, SettingsLayout.minimumSize] {
+            window.setContentSize(size)
+            for row in [0, 1] {
+                content.navigation.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                content.view.layoutSubtreeIfNeeded()
+                let page = try #require(content.page)
+                #expect(content.section == SettingsContent.Section.allCases[row])
+                #expect(page.stack.frame.minX == SettingsLayout.contentPadding)
+                #expect(page.stack.frame.maxX <= page.view.bounds.width - SettingsLayout.contentPadding)
+                if row == 0 {
+                    #expect(page is GeneralSettings)
+                    #expect(page.stack.arrangedSubviews.last?.frame.height ?? 0 > 0)
+                } else {
+                    let items = try #require(page as? ItemSettings)
+                    #expect(items.search.frame.width >= SettingsLayout.minimumSearchWidth)
+                    #expect(items.search.frame.minX >= items.filter.frame.maxX)
+                    let cell = try #require(items.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ItemCell)
+                    let second = try #require(items.table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? ItemCell)
+                    #expect(cell.separator.isHidden && !second.separator.isHidden)
+                    #expect(cell.lock.frame.height >= SettingsLayout.minimumControlHeight)
+                    #expect(cell.type.frame.maxX <= cell.lock.frame.minX)
+                }
+            }
+        }
+    }
 }
 #endif

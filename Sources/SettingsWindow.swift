@@ -73,7 +73,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 }
 
 // 실제 창과 Canvas가 같은 사이드바와 본문을 사용한다
-final class SettingsContent: NSSplitViewController {
+final class SettingsContent: NSSplitViewController, NSTableViewDelegate, NSTableViewDataSource {
     enum Section: String, CaseIterable {
         case general = "일반", items = "항목 관리", data = "데이터 관리", about = "앱 정보"
         var icon: String {
@@ -97,7 +97,7 @@ final class SettingsContent: NSSplitViewController {
     }
 
     private let detail = NSViewController()
-    private var buttons: [NSButton] = []
+    let navigation = NSTableView()
     private(set) var section = Section.general
     private(set) var page: SettingsPage?
 
@@ -108,34 +108,31 @@ final class SettingsContent: NSSplitViewController {
         super.init(nibName: nil, bundle: nil)
         splitView.isVertical = true
         let side = NSViewController()
-        side.view = NSView()
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = SettingsLayout.sidebarSpacing
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        side.view.addSubview(stack)
-        for (index, item) in Section.allCases.enumerated() {
-            let button = NSButton(title: item.rawValue, target: self, action: #selector(selectSection))
-            button.tag = index
-            button.image = NSImage(systemSymbolName: item.icon, accessibilityDescription: nil)
-            button.imagePosition = .imageLeading
-            button.contentTintColor = .labelColor
-            button.alignment = .left
-            button.bezelStyle = .regularSquare
-            button.isBordered = false
-            button.setButtonType(.momentaryPushIn)
-            button.wantsLayer = true
-            button.layer?.cornerRadius = SettingsLayout.sidebarCornerRadius
-            stack.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            button.heightAnchor.constraint(equalToConstant: SettingsLayout.sidebarButtonHeight).isActive = true
-            buttons.append(button)
-        }
+        let background = NSVisualEffectView()
+        background.material = .sidebar
+        side.view = background
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        background.addSubview(scroll)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: side.view.topAnchor, constant: SettingsLayout.sidebarTop),
-            stack.leadingAnchor.constraint(equalTo: side.view.leadingAnchor, constant: SettingsLayout.sidebarPadding),
-            stack.trailingAnchor.constraint(equalTo: side.view.trailingAnchor, constant: -SettingsLayout.sidebarPadding)
+            scroll.topAnchor.constraint(equalTo: background.topAnchor, constant: SettingsLayout.sidebarTop),
+            scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor)
         ])
+        navigation.headerView = nil
+        navigation.style = .sourceList
+        navigation.backgroundColor = .clear
+        navigation.rowHeight = SettingsLayout.sidebarRowHeight
+        navigation.allowsEmptySelection = false
+        navigation.setAccessibilityLabel("설정 페이지")
+        navigation.addTableColumn(NSTableColumn(identifier: .init("section")))
+        navigation.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        navigation.dataSource = self
+        scroll.documentView = navigation
+        navigation.reloadData()
+        navigation.delegate = self
         let sidebar = NSSplitViewItem(viewController: side)
         sidebar.canCollapse = false
         sidebar.minimumThickness = SettingsLayout.sidebarWidth
@@ -148,18 +145,45 @@ final class SettingsContent: NSSplitViewController {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func selectSection(_ sender: NSButton) {
-        select(Section.allCases[sender.tag])
+    func numberOfRows(in tableView: NSTableView) -> Int { Section.allCases.count }
+
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        Section.allCases[row].rawValue
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let item = Section.allCases[row]
+        let cell = NSTableCellView()
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: item.icon, accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: SettingsLayout.sidebarIconSize, weight: .regular)
+        let label = NSTextField(labelWithString: item.rawValue)
+        label.font = .systemFont(ofSize: SettingsLayout.sidebarLabelSize)
+        cell.imageView = icon
+        cell.textField = label
+        let line = NSStackView(views: [icon, label])
+        line.spacing = SettingsLayout.controlSpacing
+        line.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: SettingsLayout.controlSpacing),
+            line.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: SettingsLayout.sidebarIconSize)
+        ])
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        let row = navigation.selectedRow
+        guard Section.allCases.indices.contains(row), Section.allCases[row] != section else { return }
+        select(Section.allCases[row])
     }
 
     func select(_ next: Section) {
         guard page == nil || section != next else { return }
         section = next
-        for button in buttons {
-            let selected = button.title == next.rawValue
-            button.setAccessibilityValue(selected ? "선택됨" : "")
-            button.layer?.backgroundColor = selected ? NSColor.controlAccentColor.cgColor : nil
-            button.contentTintColor = selected ? .white : .labelColor
+        if let row = Section.allCases.firstIndex(of: next), navigation.selectedRow != row {
+            navigation.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
         discardPage()
         let controller = makePage(next)
@@ -231,6 +255,7 @@ class SettingsPage: NSViewController {
         let spacer = NSView()
         let group = NSStackView(views: [label, spacer] + controls)
         group.distribution = .fill
+        group.spacing = SettingsLayout.controlSpacing
         group.edgeInsets = SettingsLayout.rowInsets
         let box = NSBox()
         box.boxType = .custom

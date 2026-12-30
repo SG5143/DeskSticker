@@ -14,11 +14,21 @@ final class GeneralSettings: SettingsPage {
         toggle.action = #selector(changeLogin)
         toggle.setAccessibilityLabel("로그인 시 자동 실행")
         row("로그인 시 자동 실행", approval, toggle)
-        row("손쉬운 사용", access, NSButton(title: "시스템 설정 열기", target: self, action: #selector(openAccess)))
+        let open = NSButton(title: "시스템 설정 열기", target: self, action: #selector(openAccess))
+        open.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsLayout.minimumControlHeight).isActive = true
+        access.textColor = .secondaryLabelColor
+        row("손쉬운 사용", access, open)
         let note = NSTextField(wrappingLabelWithString:
             "고정한 스티커와 오버레이의 우클릭 메뉴에 필요한 권한입니다. 권한 없이도 항목 관리에서 고정을 해제할 수 있습니다.")
         note.textColor = .secondaryLabelColor
-        add(note)
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        if let accessRow = stack.arrangedSubviews.last {
+            stack.setCustomSpacing(SettingsLayout.controlSpacing, after: accessRow)
+        }
+        let help = NSStackView(views: [note])
+        help.edgeInsets = NSEdgeInsets(top: 0, left: SettingsLayout.rowInsets.left,
+                                      bottom: 0, right: SettingsLayout.rowInsets.right)
+        add(help)
     }
 
     override func refresh() {

@@ -26,7 +26,10 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
         search.delegate = self
         search.sendsSearchStringImmediately = true
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        add(NSStackView(views: [filter, search]))
+        search.widthAnchor.constraint(greaterThanOrEqualToConstant: SettingsLayout.minimumSearchWidth).isActive = true
+        let toolbar = NSStackView(views: [filter, search])
+        toolbar.spacing = SettingsLayout.controlSpacing
+        add(toolbar)
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -38,7 +41,8 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
         table.headerView = nil
         table.rowHeight = SettingsLayout.itemRowHeight
         table.selectionHighlightStyle = .none
-        table.usesAlternatingRowBackgroundColors = true
+        table.style = .plain
+        table.intercellSpacing = .zero
         table.delegate = self
         table.dataSource = self
         scroll.documentView = table
@@ -61,6 +65,7 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
         activity.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let footer = NSStackView(views: [addButton, activity, NSView(), bulk])
         footer.distribution = .fill
+        footer.spacing = SettingsLayout.controlSpacing
         add(footer)
     }
 
@@ -104,6 +109,7 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard rows.indices.contains(row) else { return nil }
         let cell = tableView.makeView(withIdentifier: ItemCell.key, owner: self) as? ItemCell ?? ItemCell()
+        cell.separator.isHidden = row == 0
         cell.configure(rows[row], controller: self)
         return cell
     }
@@ -148,6 +154,7 @@ final class ItemSettings: SettingsPage, NSTableViewDataSource, NSTableViewDelega
 
 final class ItemCell: NSTableCellView {
     static let key = NSUserInterfaceItemIdentifier("StickerRow")
+    let separator = NSBox()
     private let preview = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let issue = NSTextField(labelWithString: "")
@@ -183,9 +190,19 @@ final class ItemCell: NSTableCellView {
         more.setAccessibilityLabel("항목 작업")
         let line = NSStackView(views: [preview, titles, type, lock, more])
         line.distribution = .fill
+        line.spacing = SettingsLayout.controlSpacing
+        for control in [type, lock, more] {
+            control.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsLayout.minimumControlHeight).isActive = true
+        }
         line.translatesAutoresizingMaskIntoConstraints = false
         addSubview(line)
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(separator)
         NSLayoutConstraint.activate([
+            separator.leadingAnchor.constraint(equalTo: line.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: line.trailingAnchor),
+            separator.topAnchor.constraint(equalTo: topAnchor),
             line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsLayout.itemPadding),
             line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsLayout.itemPadding),
             line.centerYAnchor.constraint(equalTo: centerYAnchor),
