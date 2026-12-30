@@ -38,7 +38,8 @@ trap 'rm -rf "$work"' EXIT
 
 # Swift 6과 macOS 13 대상을 유지하며 제품의 main.swift 대신 측정용 진입점을 사용
 # 최적화 빌드로 측정하되 앱 설치, 서명, 재실행은 하지 않음
-swiftc -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -O -parse-as-library \
+swiftc -swift-version 6 -package-name DeskSticker \
+    -target "$(uname -m)-apple-macosx13.0" -O -parse-as-library \
     -module-cache-path "$work/cache" Sources/*.swift StickerStore.swift docs/performance/Baseline.swift \
     -o "$work/baseline"
     
