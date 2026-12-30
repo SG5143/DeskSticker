@@ -71,3 +71,30 @@ extension WindowTests {
         #expect(data.notice.isHidden)
     }
 }
+
+extension WindowTests {
+    @MainActor
+    @Test("복구 중 정지 이미지만 미리 읽고 손상과 누락이 있어도 순서를 유지한다")
+    static func restoreWithPrefetch() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let png = try StickerFactory.png(in: session.env.root)
+        let web = try StickerFactory.webP()
+        let broken = session.env.root.appendingPathComponent("bad.png")
+        try Data([1]).write(to: broken)
+        let missing = session.env.root.appendingPathComponent("missing.jpg")
+        let still = await StickerImageLoader.prefetchStill(png, maxPixel: 8)
+        #expect(still?.pixels.width == 8)
+        #expect(still?.size == CGSize(width: 16, height: 16))
+        #expect(await StickerImageLoader.prefetchStill(png, maxPixel: 2049) == nil)
+        #expect(await StickerImageLoader.prefetchStill(web, maxPixel: 312) == nil)
+        let files = [web, png, missing, broken, png]
+        let records = files.map { Record(path: $0.path, rect: session.rect, locked: false) }
+        try session.store.save(Layout(records: records, floating: false))
+        try await session.manager.start()
+        let entries = session.windows.entries
+        try #require(entries.map { URL(fileURLWithPath: $0.record.path).lastPathComponent } == files.map(\.lastPathComponent))
+        #expect(entries.map { $0.view != nil } == [true, true, false, false, true])
+        #expect(!entries[2].unreadable && entries[3].unreadable)
+    }
+}

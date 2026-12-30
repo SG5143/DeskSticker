@@ -69,3 +69,32 @@ extension WindowTests {
         }
     }
 }
+
+extension WindowTests.StickerResizeTests {
+    @Test("원래 해상도로 돌아오면 표시 중인 정지 이미지를 유지한다")
+    func returnToOriginalSize() async throws {
+        let session = try await StickerSession()
+        defer { session.close() }
+        let url = try StickerFactory.png(in: session.env.root)
+        let view = try session.add(url)
+        let window = try #require(view.window)
+        let original = try #require(view.image)
+        let size = view.bounds.size
+        for _ in 0..<50 {
+            window.setContentSize(CGSize(width: 4, height: 4))
+            view.updateResolution()
+            #expect(view.resizeTask != nil)
+            window.setContentSize(size)
+            view.updateResolution()
+        }
+        try await waitFor("크기 변경 종료") { view.resizeTask == nil }
+        #expect(view.image === original)
+    }
+
+    @Test("프레임 시각은 작은 지연만 보정하고 첫 표시와 긴 지연은 현재 시각을 기준으로 한다")
+    func frameDeadline() {
+        #expect(Sticker.nextDeadline(now: 10.003, due: 10, delay: 0.1) == 10.1)
+        #expect(Sticker.nextDeadline(now: 12, due: 10, delay: 0.1) == 12.1)
+        #expect(Sticker.nextDeadline(now: 12, due: 0, delay: 0.1) == 12.1)
+    }
+}

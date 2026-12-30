@@ -24,7 +24,8 @@ final class Sticker: NSImageView {
     }
 
     private var originalFile: URL?
-    private var resizeTask: Task<Void, Never>?
+    private var displayedStillLimit = 0
+    private(set) var resizeTask: Task<Void, Never>?
     private var frames: WebPFrames?
     private var timer: Timer?
     private(set) var originalSize = CGSize.zero
@@ -201,6 +202,7 @@ final class Sticker: NSImageView {
             isAnimated = frames.count > 1
         case let .still(pixels, size, limit):
             originalFile = URL(fileURLWithPath: path)
+            displayedStillLimit = limit
             originalSize = size
             pixelLimit = limit
             display(pixels, size: CGSize(width: pixels.width, height: pixels.height))
@@ -244,14 +246,18 @@ final class Sticker: NSImageView {
         guard limit > 0, limit != pixelLimit else { return }
         pixelLimit = limit
         if let originalFile {
-            resizeTask?.cancel()
+            // 처리 중에도 최신 목표만 갱신한다. 원래 크기로 돌아오면 기존 그림을 유지한다.
+            guard resizeTask == nil, limit != displayedStillLimit else { return }
             resizeTask = Task { @MainActor [weak self] in
-                let pixels = try? await StickerImageLoader.shared.resize(originalFile, limit: limit)
-                guard !Task.isCancelled, let self else { return }
-
-                // 새 이미지가 준비될 때까지 기존 이미지를 유지한다.
-                guard let pixels else { self.pixelLimit = 0; return }
-                self.display(pixels, size: self.bounds.size)
+                defer { self?.resizeTask = nil }
+                while let target = self?.pixelLimit, target != self?.displayedStillLimit, !Task.isCancelled {
+                    let pixels = try? await StickerImageLoader.shared.resize(originalFile, limit: target)
+                    guard !Task.isCancelled, let self else { return }
+                    guard target == self.pixelLimit else { continue }
+                    guard let pixels else { self.pixelLimit = 0; return }
+                    self.display(pixels, size: self.bounds.size)
+                    self.displayedStillLimit = target
+                }
             }
             return
         }
@@ -280,11 +286,11 @@ final class Sticker: NSImageView {
             }
             let remaining = due - ProcessInfo.processInfo.systemUptime
             if remaining <= 0 {
-                self.present(frame)
+                self.present(frame, due: due)
                 return
             }
             let next = Timer.onMain(every: remaining, repeats: false) { [weak self] in
-                self?.present(frame)
+                self?.present(frame, due: due)
             }
             self.timer = next
         }
@@ -298,7 +304,7 @@ final class Sticker: NSImageView {
         image = result
     }
 
-    private func present(_ frame: WebPFrames.Frame) {
+    private func present(_ frame: WebPFrames.Frame, due: TimeInterval) {
         guard let frames, playbackActive || image == nil || frames.count == 1 else { return }
         // 크기 변경으로 같은 그림을 다시 그린 경우는 재생으로 세지 않는다.
         if frame.index != currentIndex {
@@ -308,8 +314,16 @@ final class Sticker: NSImageView {
         currentIndex = frame.index
         display(frame.pixels, size: bounds.size)
         if frames.count > 1 && playbackActive {
-            prepare((frame.index + 1) % frames.count, due: ProcessInfo.processInfo.systemUptime + frame.delay)
+            let now = ProcessInfo.processInfo.systemUptime
+            // 타이머의 작은 지연만 보정한다. 긴 정지나 디코딩 지연 뒤에는 몰아서 재생하지 않는다.
+            let next = Self.nextDeadline(now: now, due: due, delay: frame.delay)
+            prepare((frame.index + 1) % frames.count, due: next)
         }
+    }
+
+    static func nextDeadline(now: TimeInterval, due: TimeInterval, delay: TimeInterval) -> TimeInterval {
+        let late = now - due
+        return (due > 0 && late >= 0 && late <= delay * 0.1 ? due : now) + delay
     }
 
     func stop() {

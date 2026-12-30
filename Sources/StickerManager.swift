@@ -72,20 +72,41 @@ final class StickerManager: NSObject {
 
         // 읽지 못한 파일도 목록에 남겨 다시 연결할 수 있게 한다.
         refreshInputAndMenu()
-        for entry in windows.entries {
-            let url = URL(fileURLWithPath: entry.record.path)
-            do {
-                let loaded = try await loader.load(url, maxPixel: pixelLimit(for: entry.record))
-                windows.insert(entry.record, image: loaded.image, replacing: entry)
+        let entries = windows.entries
+        var index = 0
+        while index < entries.count {
+            let entry = entries[index]
+            index += 1
+            guard index < entries.count else {
+                await restoreWindow(entry)
+                break
+            }
+            let next = entries[index]
+            let url = URL(fileURLWithPath: next.record.path)
+            let limit = pixelLimit(for: next.record)
+            async let preview = StickerImageLoader.prefetchStill(url, maxPixel: limit)
+            await restoreWindow(entry)
+            if let still = await preview {
+                windows.insert(next.record, image: .still(still.pixels, still.size, still.limit), replacing: next)
                 router.update(windows.entries)
-            } catch CocoaError.fileReadNoSuchFile {
-                continue
-            } catch {
-                entry.unreadable = true
+                index += 1
             }
         }
         restoring = false
         refreshInputAndMenu()
+    }
+
+    private func restoreWindow(_ entry: StickerEntry) async {
+        let url = URL(fileURLWithPath: entry.record.path)
+        do {
+            let loaded = try await loader.load(url, maxPixel: pixelLimit(for: entry.record))
+            windows.insert(entry.record, image: loaded.image, replacing: entry)
+            router.update(windows.entries)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            entry.unreadable = true
+        }
     }
 
     func refreshInputAndMenu() {

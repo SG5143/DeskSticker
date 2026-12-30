@@ -27,14 +27,8 @@ enum StickerImage {
                 self = .webP(frames, CGSize(width: w, height: h), first, limit)
                 return
             }
-            let png = props[kCGImagePropertyPNGDictionary] as? [CFString: Any]
-            if png?[kCGImagePropertyAPNGLoopCount] == nil {
-                let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
-                let size = (5...8).contains(orientation)
-                    ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
-                let limit = min(maxPixel, max(w, h))
-                let pixels = try Self.thumbnail(source, limit: limit)
-                self = .still(pixels, size, limit)
+            if let still = try Self.stillThumbnail(source, props: props, width: w, height: h, maxPixel: maxPixel) {
+                self = .still(still.pixels, still.size, still.limit)
                 return
             }
         }
@@ -45,6 +39,17 @@ enum StickerImage {
             (($0 as? NSBitmapImageRep)?.value(forProperty: .frameCount) as? Int ?? 1) > 1
         }
         self = .standard(image, animated: animated)
+    }
+
+    static func stillThumbnail(_ source: CGImageSource, props: [CFString: Any], width: Int, height: Int,
+                               maxPixel: Int) throws -> StickerImageLoader.Still? {
+        let png = props[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+        guard png?[kCGImagePropertyAPNGLoopCount] == nil else { return nil }
+        let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+        let size = (5...8).contains(orientation)
+            ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        let limit = min(maxPixel, max(width, height))
+        return .init(pixels: try thumbnail(source, limit: limit), size: size, limit: limit)
     }
 
     static func thumbnail(_ source: CGImageSource, limit: Int) throws -> CGImage {
@@ -70,6 +75,32 @@ actor StickerImageLoader {
 
     init(read: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.read = read
+    }
+
+    // 복구 시 추가로 읽는 한 장만 제한한다. 애니메이션과 대형 원본은 일반 로더에서 처리한다.
+    struct Still: Sendable {
+        let pixels: CGImage
+        let size: CGSize
+        let limit: Int
+    }
+
+    nonisolated static func prefetchStill(_ url: URL, maxPixel: Int) async -> Still? {
+        guard !Task.isCancelled, maxPixel > 0, maxPixel <= 2048,
+              ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased()) else { return nil }
+        return autoreleasepool {
+            guard let source = CGImageSourceCreateWithURL(
+                url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                let type = CGImageSourceGetType(source) as String?,
+                type == UTType.png.identifier || type == UTType.jpeg.identifier,
+                CGImageSourceGetCount(source) == 1,
+                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                let w = props[kCGImagePropertyPixelWidth] as? Int,
+                let h = props[kCGImagePropertyPixelHeight] as? Int,
+                w > 0, h > 0, w <= 3072 * 2048 / h,
+                props[kCGImagePropertyDepth] as? Int == 8,
+                !Task.isCancelled else { return nil }
+            return try? StickerImage.stillThumbnail(source, props: props, width: w, height: h, maxPixel: maxPixel)
+        }
     }
 
     func resize(_ url: URL, limit: Int) throws -> CGImage {
