@@ -75,3 +75,33 @@ extension WebPCacheTests {
         #expect(secondWidths.sorted() == sizes.map { $0 * 2 }.sorted())
     }
 }
+
+#if DEBUG
+extension WebPCacheTests {
+    @Test("캐시에서 제거된 키를 정리하고 재등록과 해상도 변경 시 다른 원본을 보존한다")
+    func evictionAndResize() async throws {
+        func load(_ frames: WebPFrames, _ index: Int, _ size: Int) async throws {
+            let frame = await withCheckedContinuation { continuation in
+                frames.request(index, maxPixel: size) { continuation.resume(returning: $0) }
+            }
+            #expect(frame?.pixels.width == size)
+        }
+        try await load(second, 0, 156)
+        try await load(first, 0, 156)
+        try await load(first, 3, 156)
+        #expect(first.trackedFrameCount == 2)
+        for _ in 0..<5 {
+            first.evictForTesting(0)
+            first.evictForTesting(0)
+            #expect(first.trackedFrameCount == 1)
+            try await load(first, 0, 156)
+            #expect(first.trackedFrameCount == 2)
+        }
+        try await load(first, 0, 312)
+        #expect(first.trackedFrameCount == 1)
+        #expect(second.trackedFrameCount == 1)
+        first.evictForTesting(0)
+        #expect(first.trackedFrameCount == 0)
+    }
+}
+#endif

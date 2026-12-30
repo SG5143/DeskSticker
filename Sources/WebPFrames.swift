@@ -41,18 +41,44 @@ final class WebPFrames: @unchecked Sendable {
     // 캐시를 읽고 쓸 때만 잠그고 디코딩은 각 작업 큐에서 진행한다.
     private static let cacheLimit = 96 * 1024 * 1024
     private static let cache = {
-        let cache = NSCache<NSString, Entry>()
+        let cache = NSCache<CacheKey, Entry>()
         cache.totalCostLimit = cacheLimit
         return OSAllocatedUnfairLock(uncheckedState: cache)
     }()
 
+    // 객체 자체를 키로 사용해 같은 프레임을 다시 등록해도 이전 키와 구별한다.
+    private final class CacheKey: NSObject, Sendable {
+        let limit: Int
+        init(_ limit: Int) { self.limit = limit }
+    }
+
+    private final class KeyIndex: Sendable {
+        let keys = OSAllocatedUnfairLock(initialState: [Int: CacheKey]())
+    }
+
     private final class Entry: NSObject {
         let frame: Frame
-        init(_ frame: Frame) { self.frame = frame }
+        let key: CacheKey
+        weak var owner: KeyIndex?
+
+        init(_ frame: Frame, key: CacheKey, owner: KeyIndex) {
+            self.frame = frame
+            self.key = key
+            self.owner = owner
+        }
+
+        deinit {
+            // NSCache가 자동으로 비운 항목만 정리하고 같은 위치의 새 등록은 보존한다.
+            owner?.keys.withLock { [key, index = frame.index] keys in
+                if keys[index] === key { keys[index] = nil }
+            }
+        }
     }
 
     private let source: CGImageSource
-    private let id = UUID().uuidString
+    // 인덱스 교체와 조회는 공유 캐시 잠금 안에서만 수행한다.
+    // 자동 해제는 공유 잠금 안에서도 발생하므로 인덱스 전용 잠금만 사용한다.
+    private var registry = KeyIndex()
 
     // 같은 이미지의 작업끼리만 캐시 크기와 원본을 순서대로 사용
     private var cachedLimit = 0
@@ -71,15 +97,34 @@ final class WebPFrames: @unchecked Sendable {
 
     private func clearCache() {
         guard cachedLimit > 0, count > 1 else { return }
-        for index in 0..<count {
-            let name = key(index, cachedLimit)
-            Self.cache.withLock { $0.removeObject(forKey: name as NSString) }
+        // 기존 인덱스를 먼저 분리해 삭제할 때마다 해제 처리가 반복되지 않게 한다.
+        let removed = Self.cache.withLock { _ in
+            let keys = registry.keys.withLock { $0 }
+            registry = KeyIndex()
+            return keys
+        }
+        // 긴 애니메이션을 정리하는 동안 다른 스티커의 캐시 접근을 오래 막지 않는다.
+        let keys = Array(removed.values)
+        for start in stride(from: 0, to: keys.count, by: 64) {
+            let batch = keys[start...].prefix(64)
+            Self.cache.withLock { cache in
+                for key in batch { cache.removeObject(forKey: key) }
+            }
         }
     }
 
-    private func key(_ index: Int, _ limit: Int) -> String {
-        "\(id)-\(limit)-\(index)"
+    #if DEBUG
+    var trackedFrameCount: Int {
+        Self.cache.withLock { _ in registry.keys.withLock { $0.count } }
     }
+
+    // 메모리 압력을 만들지 않고 NSCache에서 항목이 제거되는 상황을 재현한다.
+    func evictForTesting(_ index: Int) {
+        Self.cache.withLock { cache in
+            if let key = registry.keys.withLock({ $0[index] }) { cache.removeObject(forKey: key) }
+        }
+    }
+    #endif
 
     // 처음 열 때는 창을 만들기 전에 표시할 그림을 찾는다.
     static func prepare(_ source: CGImageSource, maxPixel: Int,
@@ -107,13 +152,15 @@ final class WebPFrames: @unchecked Sendable {
         return nil
     }
 
-    private static func cachedFrame(_ key: String) -> Frame? {
-        cache.withLock { $0.object(forKey: key as NSString)?.frame }
+    private func cachedFrame(_ index: Int, _ limit: Int) -> Frame? {
+        Self.cache.withLock { cache in
+            guard let key = registry.keys.withLock({ $0[index] }), key.limit == limit else { return nil }
+            return cache.object(forKey: key)?.frame
+        }
     }
 
     private func read(_ index: Int, maxPixel: Int) -> Frame? {
-        let key = key(index, maxPixel)
-        if let frame = Self.cachedFrame(key) { return frame }
+        if let frame = cachedFrame(index, maxPixel) { return frame }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
@@ -132,7 +179,11 @@ final class WebPFrames: @unchecked Sendable {
         let frame = Frame(index: index, pixels: pixels, delay: max(0.01, delay))
         let cost = pixels.bytesPerRow * pixels.height
         if count > 1 && cost <= Self.cacheLimit {
-            Self.cache.withLock { $0.setObject(Entry(frame), forKey: key as NSString, cost: cost) }
+            let key = CacheKey(maxPixel)
+            Self.cache.withLock { cache in
+                registry.keys.withLock { $0[index] = key }
+                cache.setObject(Entry(frame, key: key, owner: registry), forKey: key, cost: cost)
+            }
         }
         return frame
     }
@@ -141,7 +192,7 @@ final class WebPFrames: @unchecked Sendable {
     @MainActor
     func request(_ index: Int, maxPixel: Int, advancing: Bool = false, latestOnly: Bool = false,
                  completion: @escaping @MainActor @Sendable (Frame?) -> Void) {
-        if let frame = Self.cachedFrame(key(index, maxPixel)) {
+        if let frame = cachedFrame(index, maxPixel) {
             if latestOnly { cancelPlayback() }
             DispatchQueue.main.async { completion(frame) }
             return
