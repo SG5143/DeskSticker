@@ -22,6 +22,22 @@ final class WebPFrames: @unchecked Sendable {
     private let queue: OperationQueue
     @MainActor private weak var previous: Operation?
 
+    // 큐에는 실행 전 작업 하나만 두고, 실행 직전에 최신 재생 요청을 가져온다.
+    private struct Playback {
+        var scheduled = false
+        var pending: (@Sendable (WebPFrames, Int) -> Void)?
+        var revision = 0
+    }
+    private let playback = OSAllocatedUnfairLock(initialState: Playback())
+
+    @MainActor
+    func cancelPlayback() {
+        playback.withLock {
+            $0.revision += 1
+            $0.pending = nil
+        }
+    }
+
     // 캐시를 읽고 쓸 때만 잠그고 디코딩은 각 작업 큐에서 진행한다.
     private static let cacheLimit = 96 * 1024 * 1024
     private static let cache = {
@@ -74,13 +90,15 @@ final class WebPFrames: @unchecked Sendable {
         return (frames, first)
     }
 
-    private func next(from start: Int, maxPixel: Int, attempts: Int) -> Frame? {
+    private func next(from start: Int, maxPixel: Int, attempts: Int,
+                      cancelled: () -> Bool = { false }) -> Frame? {
         if cachedLimit != maxPixel {
             clearCache()
             cachedLimit = maxPixel
         }
         // 깨진 프레임은 건너뛰고 한 바퀴까지만 확인한다.
         for offset in 0..<attempts {
+            guard !cancelled() else { return nil }
             let index = (start + offset) % count
             if let frame = autoreleasepool(invoking: { read(index, maxPixel: maxPixel) }) {
                 return frame
@@ -119,24 +137,53 @@ final class WebPFrames: @unchecked Sendable {
         return frame
     }
 
-    // 저장된 프레임은 다른 이미지의 처리 순서를 기다리지 않고 전달
+    // 일반 요청은 모두 처리하고, 재생 중에는 아직 시작하지 않은 요청을 교체한다.
     @MainActor
-    func request(_ index: Int, maxPixel: Int, advancing: Bool = false,
+    func request(_ index: Int, maxPixel: Int, advancing: Bool = false, latestOnly: Bool = false,
                  completion: @escaping @MainActor @Sendable (Frame?) -> Void) {
-        let key = key(index, maxPixel)
-        if let frame = Self.cachedFrame(key) {
+        if let frame = Self.cachedFrame(key(index, maxPixel)) {
+            if latestOnly { cancelPlayback() }
             DispatchQueue.main.async { completion(frame) }
             return
         }
+        let attempts = advancing ? max(0, count - 1) : count
+        let decode: @Sendable (WebPFrames, Int) -> Void = { frames, revision in
+            func cancelled() -> Bool {
+                latestOnly && frames.playback.withLock { $0.revision != revision }
+            }
+            guard !cancelled() else { return }
+            let frame = frames.next(from: index, maxPixel: maxPixel, attempts: attempts, cancelled: cancelled)
+            guard !cancelled() else { return }
+            DispatchQueue.main.async { completion(frame) }
+        }
+        if !latestOnly {
+            enqueue(BlockOperation { [weak self] in
+                if let self { autoreleasepool { decode(self, 0) } }
+            })
+            return
+        }
+        let schedule = playback.withLock { state in
+            state.revision += 1
+            state.pending = decode
+            guard !state.scheduled else { return false }
+            state.scheduled = true
+            return true
+        }
+        guard schedule else { return }
         let job = BlockOperation { [weak self] in
             guard let self else { return }
-            autoreleasepool {
-                // 재생 중에는 이미 보이는 그림을 다시 선택하지 않는다.
-                let attempts = advancing ? max(0, self.count - 1) : self.count
-                let frame = self.next(from: index, maxPixel: maxPixel, attempts: attempts)
-                DispatchQueue.main.async { completion(frame) }
+            let (work, revision) = self.playback.withLock { state in
+                state.scheduled = false
+                defer { state.pending = nil }
+                return (state.pending, state.revision)
             }
+            autoreleasepool { work?(self, revision) }
         }
+        enqueue(job)
+    }
+
+    @MainActor
+    private func enqueue(_ job: Operation) {
         // 같은 원본을 동시에 읽지 않도록 직전 작업이 끝난 뒤 시작
         if let previous, !previous.isFinished { job.addDependency(previous) }
         previous = job

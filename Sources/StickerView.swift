@@ -220,9 +220,7 @@ final class Sticker: NSImageView {
                 updateResolution()
             } else if frames.count > 1 && image != nil {
                 // 이미지 처리 중 재생이 멈추면 자동으로 다시 시작하지 않도록 처리
-                generation += 1
-                timer?.invalidate()
-                timer = nil
+                cancelFrameRequest()
             }
         } else {
             animates = active
@@ -254,16 +252,21 @@ final class Sticker: NSImageView {
             }
             return
         }
+        cancelFrameRequest()
+        prepare(currentIndex, due: 0)
+    }
+
+    private func cancelFrameRequest() {
         generation += 1
+        frames?.cancelPlayback()
         timer?.invalidate()
         timer = nil
-        prepare(currentIndex, due: 0)
     }
 
     // 스티커마다 다음 프레임 하나만 미리 준비
     private func prepare(_ index: Int, due: TimeInterval) {
         let revision = generation
-        frames?.request(index, maxPixel: pixelLimit, advancing: due > 0) { [weak self] frame in
+        frames?.request(index, maxPixel: pixelLimit, advancing: due > 0, latestOnly: true) { [weak self] frame in
             guard let self, self.frames != nil, self.generation == revision else { return }
             guard let frame else {
                 // 다음 그림을 찾지 못하면 마지막 화면과 실패 상태를 유지한다.
@@ -310,9 +313,7 @@ final class Sticker: NSImageView {
         pauseReason = "종료"
         meter = nil
         animates = false
-        generation += 1
-        timer?.invalidate()
-        timer = nil
+        cancelFrameRequest()
         resizeTask?.cancel()
         maskTask?.cancel()
         frames = nil
