@@ -2,10 +2,11 @@ import Cocoa
 import ServiceManagement
 
 final class GeneralSettings: SettingsPage {
-    private let login = LoginManager()
-    private let toggle = NSSwitch()
-    private let approval = NSTextField(labelWithString: "승인 필요")
-    private let access = NSTextField(labelWithString: "")
+    var login = LoginManager()
+    var hasAccessibilityAccess: () -> Bool = { AXIsProcessTrusted() }
+    let toggle = NSSwitch()
+    let approval = NSTextField(labelWithString: "승인 필요")
+    let access = NSTextField(labelWithString: "")
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -40,10 +41,10 @@ final class GeneralSettings: SettingsPage {
             return
         }
         #endif
-        let state = login.status
+        let state = login.status()
         toggle.state = state == .enabled ? .on : .off
         approval.isHidden = state != .requiresApproval
-        access.stringValue = AXIsProcessTrusted() ? "허용됨" : "허용 안 됨"
+        access.stringValue = hasAccessibilityAccess() ? "허용됨" : "허용 안 됨"
     }
 
     @objc private func changeLogin() {
@@ -52,7 +53,7 @@ final class GeneralSettings: SettingsPage {
     }
 
     @objc private func openAccess() {
-        if !AXIsProcessTrusted() {
+        if !hasAccessibilityAccess() {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
