@@ -1,4 +1,5 @@
 import Cocoa
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -7,7 +8,8 @@ enum StickerImage {
     case still(CGImage, CGSize, Int)
     case standard(NSImage, animated: Bool)
 
-    init(data: Data, maxPixel: Int = 312) throws {
+    init(data: Data, maxPixel: Int = 312,
+         webPSource: (CGImageSource) -> WebPFrames.Source = WebPFrames.Source.init) throws {
         if let source = CGImageSourceCreateWithData(
             data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
             let type = CGImageSourceGetType(source) as String?,
@@ -21,7 +23,7 @@ enum StickerImage {
             else { throw CocoaError(.fileReadCorruptFile) }
             if type == UTType.webP.identifier {
                 let limit = min(maxPixel, max(w, h))
-                let (frames, first) = try WebPFrames.prepare(source, maxPixel: limit)
+                let (frames, first) = try WebPFrames.prepare(webPSource(source), maxPixel: limit)
                 self = .webP(frames, CGSize(width: w, height: h), first, limit)
                 return
             }
@@ -62,6 +64,8 @@ enum StickerImage {
 // 큰 파일이 한꺼번에 메모리에 올라오지 않도록 하나씩 읽는다.
 actor StickerImageLoader {
     static let shared = StickerImageLoader()
+    // 다른 경로의 사본도 식별하되 마지막 스티커가 사라진 원본은 붙잡지 않는다.
+    private let sources = NSMapTable<NSData, WebPFrames.Source>.strongToWeakObjects()
     private let read: @Sendable (URL) throws -> Data
 
     init(read: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
@@ -81,7 +85,13 @@ actor StickerImageLoader {
     func load(_ url: URL, archiveIn root: URL? = nil, maxPixel: Int = 312) throws -> sending (path: String, image: StickerImage) {
         try autoreleasepool {
             let data = try read(url)
-            let image = try StickerImage(data: data, maxPixel: maxPixel)
+            let image = try StickerImage(data: data, maxPixel: maxPixel) { source in
+                let key = Data(SHA256.hash(data: data)) as NSData
+                if let existing = sources.object(forKey: key) { return existing }
+                let shared = WebPFrames.Source(source)
+                sources.setObject(shared, forKey: key)
+                return shared
+            }
             let path = try root.map { try StickerStore(root: $0).archive(url, data: data) }
             return (path ?? url.path, image)
         }

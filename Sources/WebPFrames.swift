@@ -47,12 +47,13 @@ final class WebPFrames: @unchecked Sendable {
     }()
 
     // 객체 자체를 키로 사용해 같은 프레임을 다시 등록해도 이전 키와 구별한다.
-    private final class CacheKey: NSObject, Sendable {
+    fileprivate final class CacheKey: NSObject, Sendable {
         let limit: Int
         init(_ limit: Int) { self.limit = limit }
     }
 
-    private final class KeyIndex: Sendable {
+    fileprivate final class KeyIndex {
+        var users = 0
         let keys = OSAllocatedUnfairLock(initialState: [Int: CacheKey]())
     }
 
@@ -75,33 +76,58 @@ final class WebPFrames: @unchecked Sendable {
         }
     }
 
-    private let source: CGImageSource
-    // 인덱스 교체와 조회는 공유 캐시 잠금 안에서만 수행한다.
-    // 자동 해제는 공유 잠금 안에서도 발생하므로 인덱스 전용 잠금만 사용한다.
-    private var registry = KeyIndex()
+    // 원본의 디코딩만 직렬화한다. 재생 요청과 취소 상태는 스티커별로 유지한다.
+    final class Source {
+        fileprivate let image: CGImageSource
+        fileprivate let lock = NSLock()
+        fileprivate let count: Int
+        fileprivate var sizes: [Int: KeyIndex] = [:]
 
-    // 같은 이미지의 작업끼리만 캐시 크기와 원본을 순서대로 사용
+        init(_ image: CGImageSource) {
+            self.image = image
+            count = CGImageSourceGetCount(image)
+        }
+    }
+
+    private let source: Source
+    // sizes, users, registry는 공유 캐시 잠금 안에서만 변경한다.
+    private var registry = KeyIndex()
     private var cachedLimit = 0
 
     typealias Decoder = (CGImageSource, Int, CFDictionary) -> CGImage?
     private let decode: Decoder
     let count: Int
-    init(_ source: CGImageSource, queue: OperationQueue = WebPFrames.workers,
+    convenience init(_ source: CGImageSource, queue: OperationQueue = WebPFrames.workers,
          decode: @escaping Decoder = CGImageSourceCreateThumbnailAtIndex) {
+        self.init(Source(source), queue: queue, decode: decode)
+    }
+
+    private init(_ source: Source, queue: OperationQueue, decode: @escaping Decoder) {
         self.decode = decode
         self.queue = queue
         self.source = source
-        count = CGImageSourceGetCount(source)
+        count = source.count
     }
-    deinit { clearCache() }
+    deinit { switchCache(to: 0) }
 
-    private func clearCache() {
-        guard cachedLimit > 0, count > 1 else { return }
-        // 기존 인덱스를 먼저 분리해 삭제할 때마다 해제 처리가 반복되지 않게 한다.
-        let removed = Self.cache.withLock { _ in
-            let keys = registry.keys.withLock { $0 }
-            registry = KeyIndex()
-            return keys
+    private func switchCache(to limit: Int) {
+        guard cachedLimit != limit else { return }
+        let removed: [Int: CacheKey] = Self.cache.withLock { _ in
+            var removed: [Int: CacheKey] = [:]
+            if cachedLimit > 0 {
+                registry.users -= 1
+                if registry.users == 0 {
+                    source.sizes[cachedLimit] = nil
+                    removed = registry.keys.withLock { $0 }
+                }
+            }
+            cachedLimit = limit
+            if limit > 0 {
+                registry = source.sizes[limit] ?? KeyIndex()
+                source.sizes[limit] = registry
+                registry.users += 1
+            }
+            return removed
         }
         // 긴 애니메이션을 정리하는 동안 다른 스티커의 캐시 접근을 오래 막지 않는다.
         let keys = Array(removed.values)
@@ -129,7 +155,12 @@ final class WebPFrames: @unchecked Sendable {
     // 처음 열 때는 창을 만들기 전에 표시할 그림을 찾는다.
     static func prepare(_ source: CGImageSource, maxPixel: Int,
                         decode: @escaping Decoder = CGImageSourceCreateThumbnailAtIndex) throws -> (WebPFrames, Frame) {
-        let frames = WebPFrames(source, decode: decode)
+        try prepare(Source(source), maxPixel: maxPixel, decode: decode)
+    }
+
+    static func prepare(_ source: Source, maxPixel: Int,
+                        decode: @escaping Decoder = CGImageSourceCreateThumbnailAtIndex) throws -> (WebPFrames, Frame) {
+        let frames = WebPFrames(source, queue: workers, decode: decode)
         guard let first = frames.next(from: 0, maxPixel: maxPixel, attempts: frames.count)
         else { throw CocoaError(.fileReadCorruptFile) }
         return (frames, first)
@@ -137,10 +168,10 @@ final class WebPFrames: @unchecked Sendable {
 
     private func next(from start: Int, maxPixel: Int, attempts: Int,
                       cancelled: () -> Bool = { false }) -> Frame? {
-        if cachedLimit != maxPixel {
-            clearCache()
-            cachedLimit = maxPixel
-        }
+        source.lock.lock()
+        defer { source.lock.unlock() }
+        guard !cancelled() else { return nil }
+        switchCache(to: maxPixel)
         // 깨진 프레임은 건너뛰고 한 바퀴까지만 확인한다.
         for offset in 0..<attempts {
             guard !cancelled() else { return nil }
@@ -169,9 +200,9 @@ final class WebPFrames: @unchecked Sendable {
         ]
         guard
             let pixels = decode(
-                source, index, options as CFDictionary)
+                source.image, index, options as CFDictionary)
         else { return nil }
-        let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let props = CGImageSourceCopyPropertiesAtIndex(source.image, index, nil) as? [CFString: Any]
         let info = props?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
         let delay =
             info?[kCGImagePropertyWebPUnclampedDelayTime] as? Double
