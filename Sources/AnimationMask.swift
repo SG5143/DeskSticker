@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import CoreGraphics
 import ImageIO
 
@@ -7,6 +8,7 @@ struct AnimationMask: Sendable {
     let width: Int
     let height: Int
     private let rows: [UInt64]
+    var byteCount: Int { rows.count * MemoryLayout<UInt64>.stride }
     private var stride: Int { (width + 63) / 64 }
 
     init?(canvas: CGContext) {
@@ -16,6 +18,7 @@ struct AnimationMask: Sendable {
         let words = (width + 63) / 64
         var bits = [UInt64](repeating: 0, count: words * height)
         for y in 0..<height {
+            guard !Task.isCancelled else { return nil }
             let line = data.advanced(by: y * canvas.bytesPerRow).assumingMemoryBound(to: UInt8.self)
             for x in 0..<width where line[4 * x + 3] != 0 {
                 bits[y * words + x / 64] |= 1 << (x % 64)
@@ -51,22 +54,58 @@ struct AnimationMask: Sendable {
 actor AnimationMaskReader {
     static let shared = AnimationMaskReader()
 
+    private final class Entry {
+        let mask: AnimationMask
+        init(_ mask: AnimationMask) { self.mask = mask }
+    }
+
+    private let cache: NSCache<NSData, Entry> = {
+        let cache = NSCache<NSData, Entry>()
+        cache.countLimit = 32
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
+    #if DEBUG
+    private(set) var decodedFrames = 0
+    #endif
+
+    // 경로가 다른 사본도 공유한다. 조회부터 저장까지 대기 지점이 없어 중복 요청은 순차 처리된다.
     func read(_ url: URL) -> AnimationMask? {
-        guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(
-            url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        else { return nil }
+        guard !Task.isCancelled, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        var hash = SHA256()
+        for start in stride(from: 0, to: data.count, by: 1024 * 1024) {
+            guard !Task.isCancelled else { return nil }
+            hash.update(data: data[start...].prefix(1024 * 1024))
+        }
+        let key = Data(hash.finalize()) as NSData
+        guard !Task.isCancelled else { return nil }
+        if let hit = cache.object(forKey: key) { return hit.mask }
+        guard let source = CGImageSourceCreateWithData(
+            data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+            let mask = calculate(source), !Task.isCancelled else { return nil }
+        cache.setObject(Entry(mask), forKey: key, cost: mask.byteCount)
+        return mask
+    }
+
+    private func calculate(_ source: CGImageSource) -> AnimationMask? {
         let count = CGImageSourceGetCount(source)
         guard count > 1 else { return nil }
         var canvas: CGContext?
+        var opaqueRows = 0
         for index in 0..<count {
             guard !Task.isCancelled else { return nil }
+            #if DEBUG
+            decodedFrames += 1
+            #endif
             let success = autoreleasepool { () -> Bool in
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceThumbnailMaxPixelSize: 1024,
                     kCGImageSourceShouldCache: false
                 ]
-                guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
+                guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
+                      !Task.isCancelled
                 else { return false }
                 if canvas == nil {
                     let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
@@ -79,8 +118,22 @@ actor AnimationMaskReader {
                 canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
                 return true
             }
-            guard success else { return nil }
+            guard success, !Task.isCancelled else { return nil }
+            // 누적 그림 전체가 불투명하면 이후 그림으로 표시 범위가 넓어질 수 없다.
+            if index + 1 < count, let canvas, fullyOpaque(canvas, checkedRows: &opaqueRows) { break }
         }
         return canvas.flatMap(AnimationMask.init)
+    }
+
+    private func fullyOpaque(_ canvas: CGContext, checkedRows: inout Int) -> Bool {
+        guard let data = canvas.data else { return false }
+        // 덧그리기에서는 이미 불투명한 줄을 다시 확인할 필요가 없다.
+        for y in checkedRows..<canvas.height {
+            guard !Task.isCancelled else { return false }
+            let line = data.advanced(by: y * canvas.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<canvas.width where line[4 * x + 3] != 255 { return false }
+            checkedRows += 1
+        }
+        return true
     }
 }

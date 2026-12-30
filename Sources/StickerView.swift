@@ -186,6 +186,9 @@ final class Sticker: NSImageView {
     }
 
     func configure(_ prepared: StickerImage, path: String) {
+        maskTask?.cancel()
+        maskTask = nil
+        mask = nil
         animates = false
         animationURL = URL(fileURLWithPath: path)
         switch prepared {
@@ -316,6 +319,9 @@ final class Sticker: NSImageView {
         cancelFrameRequest()
         resizeTask?.cancel()
         maskTask?.cancel()
+        maskTask = nil
+        mask = nil
+        animationURL = nil
         frames = nil
     }
 
