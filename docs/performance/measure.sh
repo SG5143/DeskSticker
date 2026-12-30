@@ -7,13 +7,13 @@ cd "$(dirname "$0")/../.."
 
 # 첫 번째 인자는 측정 종류, 두 번째 인자는 새 프로세스에서 반복할 횟수
 if [ "$#" -gt 2 ]; then
-    echo "Usage: sh docs/performance/measure.sh [headless|empty|still|one|four] [repeats]" >&2
+    echo "Usage: sh docs/performance/measure.sh [displays|cycles|resume|quality|stability|headless|empty|still|one|four] [repeats]" >&2
     exit 2
 fi
 mode="${1:-headless}"
 case "$mode" in
-    headless|empty|still|one|four) ;;
-    *) echo "Usage: sh docs/performance/measure.sh [headless|empty|still|one|four] [repeats]" >&2; exit 2 ;;
+    displays|cycles|resume|quality|stability|headless|empty|still|one|four) ;;
+    *) echo "Usage: sh docs/performance/measure.sh [displays|cycles|resume|quality|stability|headless|empty|still|one|four] [repeats]" >&2; exit 2 ;;
 esac
 repeats="${2:-1}"
 case "$repeats" in
@@ -40,7 +40,7 @@ trap 'rm -rf "$work"' EXIT
 # 최적화 빌드로 측정하되 앱 설치, 서명, 재실행은 하지 않음
 swiftc -swift-version 6 -package-name DeskSticker \
     -target "$(uname -m)-apple-macosx13.0" -O -parse-as-library \
-    -module-cache-path "$work/cache" Sources/*.swift StickerStore.swift docs/performance/Baseline.swift \
+    -module-cache-path "$work/cache" Sources/*.swift StickerStore.swift docs/performance/Baseline.swift docs/performance/Stability.swift \
     -o "$work/baseline"
     
 # 한 번 빌드하고 매 반복마다 새 프로세스에서 측정해 앱 내부 캐시를 공유하지 않음

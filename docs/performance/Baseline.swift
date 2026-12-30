@@ -139,7 +139,7 @@ struct Baseline {
     // 화면이 있는 환경에서 창 개수와 표시 상태별 제품 코드의 실행 비용을 측정
     @MainActor
     static func gui(_ mode: String, fixture: URL) async throws {
-        guard let screen = NSScreen.main else { throw Failure.missingScreen }
+        guard let screen = NSScreen.screens.first(where: { $0.backingScaleFactor == 2 }) ?? NSScreen.main else { throw Failure.missingScreen }
         
         // 고유한 폴더에 설정을 먼저 저장해 기존 사용자 설정을 불러오는 경로를 사용하지 않음
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("DeskSticker-baseline-\(UUID())")
@@ -179,7 +179,7 @@ struct Baseline {
             let path = try store.archive(source)
             let rect = CGRect(x: area.minX + margin + CGFloat(index) * spacing,
                               y: area.midY - height / 2, width: width, height: height)
-            records.append(Record(path: path, rect: rect, locked: false))
+            records.append(Record(path: path, rect: rect, locked: false, displayType: .overlay))
         }
         
         // 현재 제품의 전체 창 위 표시 유형을 사용하고 고정은 끈 상태로 비교
@@ -190,7 +190,7 @@ struct Baseline {
         // 실행 파일 진입 전 시스템 비용과 NSApplication 초기화 시간은 포함하지 않음
         let started = ProcessInfo.processInfo.systemUptime
         let manager = StickerManager(store: store)
-        let menu = StatusMenu(manager: manager)
+        let menu = StatusMenu(manager: manager, rememberFrame: false)
         
         // 정상 종료와 오류 모두 테스트 창과 메뉴를 정리한 뒤 임시 폴더를 삭제
         defer {
@@ -240,9 +240,11 @@ struct Baseline {
             // 개별 화면 표시 횟수나 모니터 주사율을 직접 측정하는 방식은 아님
             var samples = Array(repeating: [Int](), count: count)
             
-            for _ in 0..<5 {
-                try await Task.sleep(for: .seconds(1))
+            var initial = true
+            try await interval("visible_debug_on", seconds: 5) {
                 try checkVisible(debug: true)
+                // interval의 첫 검사는 시작 시점이며, 이후 1초마다 FPS를 수집한다.
+                if initial { initial = false; return }
                 for (index, view) in views.enumerated() {
                     guard let fps = view.meter?.fps else { throw Failure.unexpectedStickerState }
                     samples[index].append(fps)
@@ -288,15 +290,17 @@ struct Baseline {
     @MainActor
     static func main() {
         let args = CommandLine.arguments
-        guard args.count == 3, ["headless", "empty", "still", "one", "four"].contains(args[1]) else {
-            print("Usage: baseline headless|empty|still|one|four fixture.webp")
+        let modes = ["displays", "cycles", "resume", "quality", "stability", "headless", "empty", "still", "one", "four"]
+        guard args.count == 3, modes.contains(args[1]) else {
+            print("Usage: baseline \(modes.joined(separator: "|")) fixture.webp")
             exit(2)
         }
         let mode = args[1]
         let fixture = URL(fileURLWithPath: args[2])
         
         // 화면 없는 모드는 NSApplication을 생성하지 않고, GUI 모드는 화면 확인 후 시작
-        if mode != "headless" {
+        let needsApp = mode != "headless" && mode != "quality"
+        if needsApp {
             _ = NSApplication.shared
             guard NSScreen.main != nil else { print("No GUI screen available"); exit(2) }
             NSApp.setActivationPolicy(.accessory)
@@ -305,8 +309,15 @@ struct Baseline {
         // 메인 액터에서 측정과 AppKit 창 조작을 수행하며 오류는 종료 코드로 전달
         Task { @MainActor in
             do {
-                if mode == "headless" { try await headless(fixture) }
-                else { try await gui(mode, fixture: fixture) }
+                switch mode {
+                case "displays": try await displays(fixture)
+                case "quality": try await quality(fixture)
+                case "cycles": try await cycles(fixture)
+                case "resume": try await resume(fixture)
+                case "stability": try await stability(fixture)
+                case "headless": try await headless(fixture)
+                default: try await gui(mode, fixture: fixture)
+                }
                 exit(0)
             } catch {
                 print("Measurement failed: \(error)")
@@ -315,6 +326,6 @@ struct Baseline {
         }
         
         // 비동기 이미지 요청과 타이머 콜백을 처리하도록 측정이 끝날 때까지 실행 루프 유지
-        if mode == "headless" { RunLoop.main.run() } else { NSApp.run() }
+        if needsApp { NSApp.run() } else { RunLoop.main.run() }
     }
 }
