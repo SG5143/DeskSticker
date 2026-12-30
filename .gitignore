@@ -17,6 +17,8 @@ xcuserdata/
 # 개발 도구별 로컬 설정
 .idea/
 .vscode/
+.skills/
+.skils/
 
 # 비공개 문서
 /docs/private/
