@@ -239,7 +239,7 @@ final class StickerManager: NSObject {
         let alert = NSAlert(error: error)
         alert.messageText = "스티커 파일이나 설정을 처리할 수 없어요."
         alert.addButton(withTitle: "닫기")
-        alert.addButton(withTitle: "보관 폴더 열기")
+        alert.addButton(withTitle: "폴더열기")
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(store.root) }
     }
 

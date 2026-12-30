@@ -65,8 +65,8 @@ final class DataSettings: SettingsPage {
     private let registered = NSTextField(labelWithString: "")
     private let usage = NSTextField(labelWithString: "")
     let notice = NSTextField(wrappingLabelWithString: "")
-    private lazy var restore = NSButton(title: "복구하기…", target: manager, action: #selector(StickerManager.restorePrevious))
-    private lazy var cleanup = NSButton(title: "정리하기…", target: manager, action: #selector(StickerManager.cleanUnusedImages))
+    private lazy var restore = NSButton(title: "복구하기", target: manager, action: #selector(StickerManager.restorePrevious))
+    private lazy var cleanup = NSButton(title: "정리하기", target: manager, action: #selector(StickerManager.cleanUnusedImages))
     private var scan: Task<ArchiveSummary, Never>?
     private var update: Task<Void, Never>?
     private(set) var summary: ArchiveSummary?
